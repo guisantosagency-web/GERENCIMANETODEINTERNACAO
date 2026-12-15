@@ -16,6 +16,7 @@ import { FileText, Download, Calendar, TrendingUp, Users, Building2, Baby, Activ
 import type { Patient } from "@/lib/data"
 import { useAuth } from "@/lib/auth-context"
 
+import { avisar } from "@/lib/feedback"
 interface ExportPDFModalProps {
   patients: Patient[]
 }
@@ -122,7 +123,7 @@ interface ExportPDFModalProps {
 
   const generatePDF = async () => {
     if (filteredPatients.length === 0) {
-      alert("Nenhum paciente encontrado para o período selecionado.")
+      avisar("Nenhum paciente encontrado para o período selecionado.")
       return
     }
 

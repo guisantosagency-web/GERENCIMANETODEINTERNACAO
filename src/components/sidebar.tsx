@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/auth-context"
 import {
   LayoutDashboard, LayoutGrid, Users, Settings, LogOut, Menu, X, Hospital,
   ChevronLeft, ChevronRight, Activity, ShieldCheck, ClipboardCheck,
-  PhoneCall, UserCircle2, PackageCheck
+  Stethoscope, UserRoundPlus, FlaskConical, UserCircle2, PackageCheck
 } from "lucide-react"
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
@@ -18,7 +18,10 @@ const adminMenuItems = [
   { id: "dashboard",   href: "/dashboard",   label: "Dashboard",  icon: Activity,       activeColor: "bg-blue-500 text-white",    iconColor: "text-blue-500" },
   { id: "internacoes", href: "/internacoes", label: "Internações", icon: Users,          activeColor: "bg-purple-500 text-white",  iconColor: "text-purple-500" },
   { id: "triagem",     href: "/triagem",     label: "Triagem",    icon: ClipboardCheck, activeColor: "bg-emerald-500 text-white", iconColor: "text-emerald-500" },
-  { id: "recepcao",    href: "/recepcao",    label: "Recepção",   icon: PhoneCall,      activeColor: "bg-orange-500 text-white",  iconColor: "text-orange-500" },
+  // A Recepção aparece direto pelos seus submódulos (módulo/sub = permissão da recepcionista)
+  { id: "consulta", href: "/recepcao/consulta", label: "Consulta", icon: Stethoscope,  activeColor: "bg-orange-500 text-white", iconColor: "text-orange-500", modulo: "RECEPCAO", sub: "CONSULTA" },
+  { id: "retorno",  href: "/recepcao/retorno",  label: "Retorno",  icon: UserRoundPlus, activeColor: "bg-amber-500 text-white",  iconColor: "text-amber-500",  modulo: "RECEPCAO", sub: "RETORNO" },
+  { id: "exames",   href: "/recepcao/exames",   label: "Exames",   icon: FlaskConical,  activeColor: "bg-indigo-500 text-white", iconColor: "text-indigo-500", modulo: "RECEPCAO", sub: "EXAMES" },
   { id: "resultados",  href: "/resultados",  label: "Entrega",    icon: PackageCheck,   activeColor: "bg-cyan-500 text-white",    iconColor: "text-cyan-500" },
   { id: "pacientes",   href: "/pacientes",   label: "Pacientes",  icon: UserCircle2,    activeColor: "bg-rose-500 text-white",    iconColor: "text-rose-500" },
   { id: "admin",       href: "/admin",       label: "Admin",      icon: Settings,       activeColor: "bg-slate-600 text-white",   iconColor: "text-slate-500" },
@@ -26,7 +29,9 @@ const adminMenuItems = [
 
 export function Sidebar() {
   const pathname  = usePathname()
-  const { user, logout } = useAuth()
+  const { user, logout, logos } = useAuth()
+  // Logo do HTO enviada em Admin → Sistema; sem ela, mostra o ícone padrão
+  const logoHto = logos?.logo_hto
   const [isOpen, setIsOpen]       = useState(false)
   const { isCollapsed, toggleSidebar } = useSidebar()
   const [ready, setReady]         = useState(false)
@@ -37,7 +42,16 @@ export function Sidebar() {
 
   const menuItems = useMemo(() => {
     if (user?.role === "admin") return adminMenuItems
-    return adminMenuItems.filter(item =>
+    const subs = (user?.allowedSubmodules || []).filter(x => ["CONSULTA", "RETORNO", "EXAMES"].includes(x))
+    return adminMenuItems.filter(item => {
+      if ("modulo" in item) {
+        // Submódulo da Recepção: precisa do módulo e, se houver submódulos marcados, do próprio
+        const temModulo = user?.allowedModules?.includes(item.modulo as string)
+        return !!temModulo && (subs.length === 0 || subs.includes(item.sub as string))
+      }
+      return true
+    }).filter(item =>
+      "modulo" in item ||
       item.id === "portal" ||
       item.id === "resultados" || 
       user?.allowedModules?.includes(item.id.toUpperCase()) ||
@@ -92,9 +106,18 @@ export function Sidebar() {
           <div className={cn("p-6 mb-2", isCollapsed && "px-3 items-center flex flex-col")}>
             <div className="flex items-center gap-3.5">
               <div className="relative group shrink-0">
-                <div className="relative p-2.5 rounded-xl bg-gradient-to-br from-teal-400 to-teal-600 text-white shadow-md shadow-teal-200 transition-transform duration-500 group-hover:scale-110">
-                  <Hospital className="h-5 w-5" />
-                </div>
+                {logoHto ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={logoHto}
+                    alt="HTO"
+                    className={cn("object-contain transition-transform duration-500 group-hover:scale-105", isCollapsed ? "h-10 w-10" : "h-12 w-auto max-w-[3.5rem]")}
+                  />
+                ) : (
+                  <div className="relative p-2.5 rounded-xl bg-gradient-to-br from-teal-400 to-teal-600 text-white shadow-md shadow-teal-200 transition-transform duration-500 group-hover:scale-110">
+                    <Hospital className="h-5 w-5" />
+                  </div>
+                )}
               </div>
               {!isCollapsed && (
                 <div className="min-w-0">

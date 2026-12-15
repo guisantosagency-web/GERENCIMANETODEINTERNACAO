@@ -2,10 +2,11 @@
 
 import { useState, useEffect, useMemo, useRef, memo } from "react"
 import { createBrowserClient } from "@supabase/ssr"
+import { createPortal } from "react-dom"
 import {
   CalendarDays, Search, User, Users, CreditCard, ClipboardList,
   Trash2, Plus, Clock, FileText, Settings2, PlusCircle,
-  CheckCircle2, AlertCircle, Loader2, ChevronRight, Printer, Activity, MapPin
+  CheckCircle2, AlertCircle, Loader2, ChevronRight, Printer, Activity, MapPin, Check
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -17,6 +18,11 @@ import { ExamManagerModal } from "@/components/exam-manager-modal"
 import { useAuth } from "@/lib/auth-context"
 
 
+import { avisar, confirmar } from "@/lib/feedback"
+import { ListaBusca } from "@/components/lista-busca"
+import { carregarMunicipios } from "@/components/recolhimento-dados"
+import { estados } from "@/lib/brazil-cities"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 const FALLBACK_PROCEDURES = ["RAIO X", "TOMOGRAFIA", "ULTRASSONOGRAFIA", "MAMOGRAFIA", "ELETROCARDIOGRAMA"]
 const FALLBACK_TYPES: Record<string, string[]> = {
   "TOMOGRAFIA": ["SEM CONTRASTE", "COM CONTRASTE", "ANGIOTOMOGRAFIA"],
@@ -24,139 +30,105 @@ const FALLBACK_TYPES: Record<string, string[]> = {
   "ULTRASSONOGRAFIA": ["ABDOMEN TOTAL", "ARTICULAÇÃO", "MAMAS", "TIREOIDE"],
 }
 
-const SearchableAdder = memo(function SearchableAdder({ label, placeholder, value, onSelect, onAddNew, options, canAdd, icon: Icon }: any) {
+const SearchableAdder = memo(function SearchableAdder({ label, placeholder, value, onSelect, onAddNew, options, canAdd }: any) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
+  const [pos, setPos] = useState<{ left: number; width: number; top?: number; bottom?: number; max: number } | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const listaRef = useRef<HTMLDivElement>(null)
 
   const filtered = options.filter((o: string) => o.toLowerCase().includes(search.toLowerCase()))
 
+  const abrir = () => {
+    const r = containerRef.current?.getBoundingClientRect()
+    if (!r) return
+    const abaixo = window.innerHeight - r.bottom - 12
+    const acima = r.top - 12
+    const paraCima = abaixo < 280 && acima > abaixo
+    const max = Math.max(200, Math.min(380, paraCima ? acima : abaixo))
+    setPos({ left: r.left, width: Math.max(r.width, 260), max, ...(paraCima ? { bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }) })
+    setSearch("")
+    setOpen(true)
+  }
+
   useEffect(() => {
-    const click = (e: any) => {
-      if (containerRef.current && !containerRef.current.contains(e.target)) setOpen(false)
+    if (!open) return
+    const fora = (e: any) => {
+      if (containerRef.current?.contains(e.target) || listaRef.current?.contains(e.target)) return
+      setOpen(false)
     }
-    document.addEventListener("mousedown", click)
-    return () => document.removeEventListener("mousedown", click)
-  }, [])
+    const fechar = (e: any) => { if (!listaRef.current?.contains(e.target)) setOpen(false) }
+    document.addEventListener("mousedown", fora)
+    window.addEventListener("scroll", fechar, true)
+    window.addEventListener("resize", fechar)
+    return () => { document.removeEventListener("mousedown", fora); window.removeEventListener("scroll", fechar, true); window.removeEventListener("resize", fechar) }
+  }, [open])
 
   return (
-    <div className="space-y-2 relative" ref={containerRef}>
-      <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">{label}</Label>
-      <div
-        onClick={() => setOpen(!open)}
-        className="h-12 bg-white border border-slate-200 rounded-xl flex items-center px-4 cursor-pointer group hover:border-teal-400 transition-all shadow-sm"
+    <div className="space-y-1 relative" ref={containerRef}>
+      <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">{label}</Label>
+      <button
+        type="button"
+        onClick={() => (open ? setOpen(false) : abrir())}
+        className={`w-full h-12 bg-white border rounded-xl flex items-center px-4 text-left transition-all shadow-sm ${open ? "border-teal-500 ring-4 ring-teal-500/15" : "border-slate-300 hover:border-teal-400"}`}
       >
-        <span className={`text-[10px] font-bold uppercase flex-1 ${value ? 'text-slate-800' : 'text-slate-400'}`}>{value || placeholder}</span>
-        <ChevronRight className={`h-4 w-4 text-slate-400 transition-transform ${open ? 'rotate-90 text-teal-500' : ''}`} />
-      </div>
+        <span className={`text-xs font-semibold uppercase flex-1 truncate ${value ? "text-slate-800" : "text-slate-400"}`}>{value || placeholder}</span>
+        <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${open ? "rotate-90 text-teal-500" : "text-slate-400"}`} />
+      </button>
 
-      {open && (
-        <div className="absolute z-50 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden animate-in fade-in zoom-in-95">
-          <div className="p-2 border-b border-slate-100 bg-slate-50">
+      {open && pos && createPortal(
+        <div
+          ref={listaRef}
+          style={{ position: "fixed", left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.max }}
+          className="z-[300] flex flex-col bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95"
+        >
+          <div className="p-2.5 border-b border-slate-100 bg-slate-50 shrink-0">
             <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <input
-                className="w-full bg-white border border-slate-200 rounded-lg py-2 pl-9 text-[10px] font-bold uppercase text-slate-700 outline-none focus:border-teal-400 transition-colors"
-                placeholder="FILTRAR..."
+                className="w-full h-10 bg-white border border-slate-300 rounded-xl pl-9 pr-3 text-xs font-semibold text-slate-800 outline-none focus:border-teal-500 focus:ring-4 focus:ring-teal-500/15"
+                placeholder="Filtrar..."
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 autoFocus
               />
             </div>
           </div>
-          <div className="max-h-48 overflow-y-auto">
-            {filtered.map((o: string) => (
-              <button
-                key={o}
-                onClick={() => { onSelect(o); setOpen(false); }}
-                className="w-full text-left px-4 py-2.5 text-[10px] font-bold uppercase text-slate-600 hover:bg-slate-50 hover:text-teal-600 transition-colors"
-              >
-                {o}
-              </button>
-            ))}
-            {search && !options.includes(search.toUpperCase()) && canAdd && (
-              <button
-                onClick={() => { onAddNew(search.toUpperCase()); onSelect(search.toUpperCase()); setOpen(false); }}
-                className="w-full text-left px-4 py-3 text-[10px] font-bold uppercase text-teal-600 bg-teal-50 hover:bg-teal-100 transition-colors mt-1 border-t border-teal-100"
-              >
-                + CADASTRAR "{search.toUpperCase()}"
-              </button>
-            )}
+          <div className="overflow-y-auto py-1 min-h-0">
+            {filtered.length === 0 && !(search && canAdd) && <p className="px-4 py-6 text-center text-xs text-slate-400">Nada encontrado.</p>}
+            {filtered.map((o: string) => {
+              const ativo = o === value
+              return (
+                <button
+                  type="button"
+                  key={o}
+                  onClick={() => { onSelect(o); setOpen(false) }}
+                  className={`w-full text-left px-4 py-2.5 text-xs font-semibold uppercase flex items-center justify-between gap-2 transition-colors ${ativo ? "bg-teal-50 text-teal-700" : "text-slate-700 hover:bg-slate-50 hover:text-teal-700"}`}
+                >
+                  <span className="truncate">{o}</span>
+                  {ativo && <Check className="h-4 w-4 shrink-0 text-teal-600" />}
+                </button>
+              )
+            })}
           </div>
-        </div>
+          {search && !options.includes(search.toUpperCase()) && canAdd && (
+            <button
+              type="button"
+              onClick={() => { onAddNew(search.toUpperCase()); onSelect(search.toUpperCase()); setOpen(false) }}
+              className="shrink-0 w-full text-left px-4 py-3 text-xs font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border-t border-teal-100"
+            >
+              + Cadastrar "{search.toUpperCase()}"
+            </button>
+          )}
+        </div>,
+        document.body
       )}
     </div>
   )
 })
 
-const HumanModel = memo(function HumanModel({ procedure }: { procedure: string }) {
-  const p = procedure.toUpperCase()
-  const isHead = p.includes("CRÂNIO") || p.includes("FACE")
-  const isTorax = p.includes("TÓRAX") || p.includes("CORAÇÃO")
-  const isAbdomen = p.includes("ABDOMEN") || p.includes("PELVE") || p.includes("RINS")
-  const isLimbs = p.includes("BRAÇO") || p.includes("PERNA") || p.includes("MÃO") || p.includes("PÉ")
-  const isLaboratorial = p.includes("SANGUE") || p.includes("LABORATORIAL")
-
-  return (
-    <div className="relative w-full aspect-[3/4] max-h-[500px] flex items-center justify-center p-8 group">
-      <div className="absolute inset-0 bg-teal-50 rounded-full blur-[80px] group-hover:bg-teal-100 transition-all duration-1000 opacity-60" />
-
-      <div className="relative z-10 w-full h-full flex items-center justify-center">
-        {/* Esqueleto Holográfico Light */}
-        <svg viewBox="0 0 200 500" className="w-[80%] h-full">
-          <defs>
-            <linearGradient id="bodyGradientLight" x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor="#e2e8f0" />
-              <stop offset="100%" stopColor="#f8fafc" />
-            </linearGradient>
-            <filter id="glowLight">
-              <feGaussianBlur stdDeviation="1.5" result="coloredBlur" />
-              <feMerge>
-                <feMergeNode in="coloredBlur" /><feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-          </defs>
-
-          <g filter="url(#glowLight)">
-            {/* Cabeça */}
-            <circle cx="100" cy="50" r="30"
-              className={`transition-all duration-500 ${isHead ? 'fill-teal-300 opacity-80' : isLaboratorial ? 'fill-teal-100 opacity-50' : 'fill-[url(#bodyGradientLight)]'}`}
-            />
-            {/* Tronco */}
-            <path d="M70 90 L130 90 L140 250 L60 250 Z"
-              className={`transition-all duration-500 ${isTorax || isAbdomen ? 'fill-teal-300 opacity-80' : isLaboratorial ? 'fill-teal-100 opacity-50' : 'fill-[url(#bodyGradientLight)]'}`}
-            />
-            {/* Braços */}
-            <path d="M60 100 L20 250 L40 255 L70 110 Z" className="fill-slate-200" />
-            <path d="M140 100 L180 250 L160 255 L130 110 Z" className="fill-slate-200" />
-            {/* Pernas */}
-            <path d="M70 260 L60 480 L90 480 L100 280 Z" className="fill-slate-200" />
-            <path d="M130 260 L140 480 L110 480 L100 280 Z" className="fill-slate-200" />
-          </g>
-
-          {/* Animação de Scan */}
-          <line x1="0" y1="0" x2="200" y2="0" stroke="#0ea5e9" strokeWidth="1.5" className="animate-scan" />
-        </svg>
-      </div>
-
-      <div className="absolute top-8 left-8">
-        <div className="bg-white/80 backdrop-blur-md py-3 px-4 border border-slate-100 rounded-2xl flex items-center gap-3 shadow-[0_4px_20px_rgba(0,0,0,0.03)]">
-          <div className="relative">
-            <div className={`w-2.5 h-2.5 rounded-full ${procedure ? 'bg-teal-500' : 'bg-slate-300'}`} />
-            <div className={`absolute inset-0 rounded-full animate-ping ${procedure ? 'bg-teal-400 opacity-50' : 'bg-slate-200 opacity-0'}`} />
-          </div>
-          <div>
-            <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 leading-none mb-1">Diagnóstico Visual</p>
-            <p className="text-xs font-bold text-slate-800 uppercase tracking-tight">{procedure || "Aguardando"}</p>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-})
-
 export default function AgendamentoTab() {
-  const { logos } = useAuth()
+  const { logos, user } = useAuth()
   const [loading, setLoading] = useState(false)
   const [searchResults, setSearchResults] = useState<any[]>([])
   const [showDropdown, setShowDropdown] = useState(false)
@@ -173,6 +145,10 @@ export default function AgendamentoTab() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [appointmentSearch, setAppointmentSearch] = useState("")
   
+  // Municípios do estado escolhido (lista suspensa, sem digitação livre)
+  const [municipios, setMunicipios] = useState<string[]>([])
+  const [carregandoMunicipios, setCarregandoMunicipios] = useState(true)
+
   // Novos estados para gerenciamento de vagas
   const [selectedProcedureForVagas, setSelectedProcedureForVagas] = useState<string | null>(null)
   const [currentVagasMonth, setCurrentVagasMonth] = useState(new Date())
@@ -189,6 +165,13 @@ export default function AgendamentoTab() {
     municipio: "",
     estado: "MA"
   })
+
+  useEffect(() => {
+    let vivo = true
+    setCarregandoMunicipios(true)
+    carregarMunicipios(formData.estado || "MA").then(l => { if (vivo) { setMunicipios(l); setCarregandoMunicipios(false) } })
+    return () => { vivo = false }
+  }, [formData.estado])
 
   const [exams, setExams] = useState([{
     id: Math.random().toString(36).substr(2, 9),
@@ -410,7 +393,7 @@ export default function AgendamentoTab() {
       if (error) throw error
       await loadConfig()
     } catch (e: any) {
-      alert("Erro ao cadastrar especificação: " + e.message)
+      avisar("Erro ao cadastrar especificação: " + e.message)
     }
   }
 
@@ -442,7 +425,7 @@ export default function AgendamentoTab() {
           e.exam_date === exam.exam_date
         )
         if (sameExamsInOrder.length > 1) {
-          alert(`⚠️ PROCEDIMENTOS DUPLICADOS!\n\nVocê está tentando agendar o procedimento "${exam.procedure_name} (${exam.exam_type})" mais de uma vez para este paciente na mesma data.`)
+          avisar(`⚠️ PROCEDIMENTOS DUPLICADOS!\n\nVocê está tentando agendar o procedimento "${exam.procedure_name} (${exam.exam_type})" mais de uma vez para este paciente na mesma data.`)
           printWindow?.close()
           setIsSubmitting(false)
           return
@@ -475,7 +458,7 @@ export default function AgendamentoTab() {
 
         if (existingAppts && existingAppts.length > 0) {
           const foundDate = format(parseISO(existingAppts[0].exam_date), 'dd/MM/yyyy')
-          alert(`⚠️ RESTRIÇÃO DE 30 DIAS!\n\nO paciente já possui agendamento para "${exam.procedure_name} (${exam.exam_type})" em ${foundDate}.\n\nNão é permitido realizar o mesmo procedimento com a mesma especificação em um intervalo inferior a 30 dias (exceto no mesmo dia).`)
+          avisar(`⚠️ RESTRIÇÃO DE 30 DIAS!\n\nO paciente já possui agendamento para "${exam.procedure_name} (${exam.exam_type})" em ${foundDate}.\n\nNão é permitido realizar o mesmo procedimento com a mesma especificação em um intervalo inferior a 30 dias (exceto no mesmo dia).`)
           printWindow?.close()
           setIsSubmitting(false)
           return
@@ -500,7 +483,7 @@ export default function AgendamentoTab() {
         const occupied = count || 0
 
         if (occupied >= total) {
-          alert(`⚠️ VAGAS ESGOTADAS!\n\nO procedimento "${exam.procedure_name}" para o dia ${format(parseISO(exam.exam_date), 'dd/MM/yyyy')} atingiu o limite de ${total} vagas.`)
+          avisar(`⚠️ VAGAS ESGOTADAS!\n\nO procedimento "${exam.procedure_name}" para o dia ${format(parseISO(exam.exam_date), 'dd/MM/yyyy')} atingiu o limite de ${total} vagas.`)
           printWindow?.close()
           setIsSubmitting(false)
           return
@@ -520,7 +503,7 @@ export default function AgendamentoTab() {
         procedure_name: exam.procedure_name,
         exam_type: exam.exam_type,
         status: 'agendado',
-        receptionist_name: "LOGADO"
+        receptionist_name: user?.name || "RECEPÇÃO"
       }))
 
       const { data, error } = await supabase.from("exam_appointments").insert(inserts).select()
@@ -535,7 +518,7 @@ export default function AgendamentoTab() {
         origem_cadastro: 'exames',
       })
 
-      alert("Agendamento realizado com sucesso!")
+      avisar("Agendamento realizado com sucesso!")
       
       // Preencher a janela que já está aberta
       if (data && data.length > 0) {
@@ -554,7 +537,7 @@ export default function AgendamentoTab() {
       }])
     } catch (err) {
       console.error(err)
-      alert("Erro ao realizar agendamento.")
+      avisar("Erro ao realizar agendamento.")
       printWindow?.close()
     } finally {
       setIsSubmitting(false)
@@ -597,13 +580,13 @@ export default function AgendamentoTab() {
   }, [dateAppointments, appointmentSearch])
 
   const cancelAppointment = async (id: string, name: string) => {
-    if (!confirm(`Cancelar o agendamento de ${name}?`)) return
+    if (!(await confirmar(`Cancelar o agendamento de ${name}?`))) return
     try {
       await supabase.from('exam_appointments').update({ status: 'cancelado' }).eq('id', id)
       loadDateAppointments(selectedAgendadoDate)
     } catch (err) {
       console.error(err)
-      alert('Erro ao cancelar')
+      avisar('Erro ao cancelar')
     }
   }
 
@@ -659,6 +642,8 @@ export default function AgendamentoTab() {
     const hasAnyLogo = logos.logo_hto || logos.logo_maranhao || logos.logo_instituto || logos.logo_sus
 
     try {
+      const examDateObj = mainAppt.exam_date ? new Date(mainAppt.exam_date.includes('T') ? mainAppt.exam_date : mainAppt.exam_date + 'T00:00:00') : null
+      const examWeekday = examDateObj ? examDateObj.toLocaleDateString('pt-BR', { weekday: 'long' }) : ''
       const examDateStr = mainAppt.exam_date
         ? new Date(mainAppt.exam_date.includes('T') ? mainAppt.exam_date : mainAppt.exam_date + 'T00:00:00').toLocaleDateString('pt-BR')
         : '--'
@@ -725,6 +710,15 @@ export default function AgendamentoTab() {
               </div>
             </div>
 
+            <div style="display: flex; align-items: flex-end; justify-content: space-between; border-bottom: 2px solid #000000; padding-bottom: 2mm; margin-bottom: 4mm;">
+              <div style="font-size: 17pt; font-weight: 900; color: #000000; text-transform: uppercase; letter-spacing: 0.5px; line-height: 1;">Agendamento de Exames</div>
+              <div style="text-align: center; line-height: 1.1; border: 2px solid #000000; border-radius: 2mm; padding: 1.5mm 4mm;">
+                <div style="font-size: 8pt; font-weight: bold; color: #000000; text-transform: uppercase; letter-spacing: 0.5px;">Dia do exame</div>
+                <div style="font-size: 18pt; font-weight: 900; color: #000000; white-space: nowrap;">${examDateStr}</div>
+                <div style="font-size: 8pt; font-weight: bold; color: #000000; text-transform: uppercase;">${examWeekday}</div>
+              </div>
+            </div>
+
             <div class="section">
               <div class="section-title">Dados do Paciente</div>
               <div class="data-grid">
@@ -747,21 +741,14 @@ export default function AgendamentoTab() {
               <div class="section-title">Informações dos Exames</div>
               <div class="data-grid" style="grid-template-columns: 1fr 1fr; gap: 2mm 4mm; align-content: start;">
                 ${examsToPrint.map((a: any) => `
-                  <div class="data-item" style="border-left: 3px solid #000000; padding-left: 2mm; margin-bottom: 2mm;">
-                    <span class="data-label" style="font-size: 10pt; line-height: 1.2;">${a.exam_time || ''} — ${a.procedure_name || ''}</span>
-                    <span class="data-value" style="font-size: 12pt; color: #000000;">${a.exam_type || 'PADRÃO'}</span>
+                  <div style="display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 3mm; border-left: 3px solid #000000; padding-left: 2.5mm; margin-bottom: 2mm;">
+                    <div style="font-size: 17pt; font-weight: 900; color: #000000; line-height: 1; white-space: nowrap;">${String(a.exam_time || '').slice(0, 5)}</div>
+                    <div style="min-width: 0; line-height: 1.2;">
+                      <div style="font-size: 9pt; font-weight: bold; color: #000000; text-transform: uppercase;">${a.procedure_name || ''}</div>
+                      <div style="font-size: 12pt; font-weight: 700; color: #000000;">${a.exam_type || 'PADRÃO'}</div>
+                    </div>
                   </div>
                 `).join('')}
-                <div class="data-item full-width" style="display: grid; grid-template-columns: 1fr 1fr; gap: 3mm; margin-top: 2mm; padding-top: 2mm; border-top: 2px solid #000000;">
-                  <div class="data-item">
-                    <span class="data-label">Status Geral</span>
-                    <span class="data-value" style="color: #000000; font-size: 12pt;">AGENDADOS</span>
-                  </div>
-                  <div class="data-item">
-                    <span class="data-label">Data</span>
-                    <span class="data-value" style="font-size: 12pt;">${examDateStr}</span>
-                  </div>
-                </div>
               </div>
             </div>
 
@@ -823,15 +810,18 @@ export default function AgendamentoTab() {
 
         {/* FORM SIDE */}
         <div className="xl:col-span-8 flex flex-col gap-6">
-          <div className="bg-white rounded-[2rem] p-8 lg:p-10 shadow-sm border border-slate-100 relative overflow-hidden group">
+          <div className="bg-white rounded-3xl p-6 lg:p-8 shadow-sm border border-slate-200/70 relative">
             <div className="flex items-center justify-between mb-8">
-              <h2 className="text-2xl font-bold font-space uppercase tracking-tight text-slate-800 flex items-center gap-4">
-                <div className="p-3 bg-teal-50 text-teal-600 rounded-xl shadow-sm border border-teal-100">
+              <div className="flex items-center gap-3.5">
+                <div className="h-12 w-12 bg-teal-50 text-teal-600 rounded-2xl border border-teal-100 grid place-items-center">
                   <CalendarDays className="h-6 w-6" />
                 </div>
-                Novo Agendamento
-              </h2>
-              <Button onClick={() => setIsManagerOpen(true)} variant="ghost" className="bg-slate-50 hover:bg-slate-100 text-slate-500 border border-slate-200 font-bold uppercase text-[10px] tracking-wider gap-2 rounded-xl">
+                <div>
+                  <h2 className="text-xl font-bold text-slate-800 leading-tight">Novo agendamento de exame</h2>
+                  <p className="text-xs text-slate-400 font-medium">Preencha o paciente e escolha o exame e a vaga</p>
+                </div>
+              </div>
+              <Button onClick={() => setIsManagerOpen(true)} variant="ghost" className="bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 font-semibold text-xs gap-2 rounded-xl h-10">
                 <Settings2 className="h-4 w-4" /> Ajustes Oficiais
               </Button>
             </div>
@@ -839,9 +829,11 @@ export default function AgendamentoTab() {
             <form onSubmit={handleSubmit} className="space-y-8">
               <div className="grid grid-cols-1 md:grid-cols-6 gap-5">
 
+                <div className="md:col-span-6"><TituloSecao n={1} titulo="Paciente" detalhe="Busque um cadastro existente ou digite um novo" /></div>
+
                 {/* Paciente Section */}
                 <div className="md:col-span-6 space-y-1 relative" ref={dropdownRef}>
-                  <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">Nome Completo do Paciente</Label>
+                  <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Nome Completo do Paciente</Label>
                   <div className="relative group">
                     <Input
                       required
@@ -849,7 +841,7 @@ export default function AgendamentoTab() {
                       placeholder="BUSCAR OU DIGITAR NOME..."
                       value={formData.patient_name}
                       onChange={e => handleNameInput(e.target.value)}
-                      className="h-14 pl-12 bg-white border-slate-200 rounded-xl text-xs font-bold uppercase text-slate-700 shadow-sm focus:border-teal-400 focus:ring-1 focus:ring-teal-100 outline-none transition-all"
+                      className="h-14 pl-12 !bg-white border-slate-300 rounded-xl text-sm font-semibold uppercase text-slate-800 shadow-sm focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15"
                     />
                     <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400 group-focus-within:text-teal-500" />
                   </div>
@@ -875,54 +867,67 @@ export default function AgendamentoTab() {
                 </div>
 
                 <div className="md:col-span-2 space-y-1">
-                  <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">CPF</Label>
+                  <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">CPF</Label>
                   <div className="relative">
-                    <Input value={formData.cpf} onChange={e => setFormData(p => ({ ...p, cpf: maskCPF(e.target.value) }))} className="h-12 pl-10 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 text-center shadow-sm focus:border-teal-400 outline-none transition-colors" placeholder="000.000.000-00" />
+                    <Input value={formData.cpf} onChange={e => setFormData(p => ({ ...p, cpf: maskCPF(e.target.value) }))} className="h-12 pl-10 !bg-white border-slate-300 rounded-xl text-sm font-semibold text-slate-800 shadow-sm focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15" placeholder="000.000.000-00" />
                     <CreditCard className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                   </div>
                 </div>
 
                 <div className="md:col-span-2 space-y-1">
-                  <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">Cartão SUS</Label>
+                  <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Cartão SUS</Label>
                   <div className="relative">
-                    <Input value={formData.sus} onChange={e => setFormData(p => ({ ...p, sus: e.target.value }))} className="h-12 pl-10 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 text-center shadow-sm focus:border-teal-400 outline-none transition-colors" placeholder="000 0000 0000 0000" />
+                    <Input value={formData.sus} onChange={e => setFormData(p => ({ ...p, sus: e.target.value }))} className="h-12 pl-10 !bg-white border-slate-300 rounded-xl text-sm font-semibold text-slate-800 shadow-sm focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15" placeholder="000 0000 0000 0000" />
                     <Users className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                   </div>
                 </div>
 
                 <div className="md:col-span-2 space-y-1">
-                  <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">Chave SISREG</Label>
+                  <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Chave SISREG</Label>
                   <div className="relative">
-                    <Input value={formData.chave_sisreg} onChange={e => setFormData(p => ({ ...p, chave_sisreg: e.target.value }))} className="h-12 pl-10 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 text-center shadow-sm focus:border-purple-400 outline-none transition-colors" placeholder="APENAS NÚMEROS" />
+                    <Input value={formData.chave_sisreg} onChange={e => setFormData(p => ({ ...p, chave_sisreg: e.target.value }))} className="h-12 pl-10 !bg-white border-slate-300 rounded-xl text-sm font-semibold text-slate-800 shadow-sm focus-visible:border-purple-500 focus-visible:ring-4 focus-visible:ring-purple-500/15" placeholder="APENAS NÚMEROS" />
                     <FileText className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                   </div>
                 </div>
 
-                <div className="md:col-span-3 space-y-1">
-                  <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">Estado</Label>
-                  <Input value={formData.estado} disabled className="h-12 bg-slate-50 border-slate-200 rounded-xl text-xs font-bold text-slate-400 text-center cursor-not-allowed" />
+                <div className="md:col-span-2 space-y-1">
+                  <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">UF</Label>
+                  <Select value={formData.estado || "MA"} onValueChange={(uf) => setFormData(p => ({ ...p, estado: uf, municipio: "" }))}>
+                    <SelectTrigger className="w-full !h-12 rounded-xl !bg-white border border-slate-300 shadow-sm text-xs font-bold text-slate-700">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="z-[300] max-h-72 min-w-[5rem]">
+                      {estados.map(e => <SelectItem key={e.sigla} value={e.sigla}>{e.sigla}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
                 </div>
 
-                <div className="md:col-span-3 space-y-1">
-                  <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">Município</Label>
-                  <Input value={formData.municipio} onChange={e => setFormData(p => ({ ...p, municipio: e.target.value.toUpperCase() }))} className="h-12 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 uppercase text-center shadow-sm focus:border-teal-400 outline-none transition-colors" placeholder="EX: IMPERATRIZ" />
+                <div className="md:col-span-4 space-y-1">
+                  <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Município</Label>
+                  <ListaBusca
+                    valor={formData.municipio}
+                    opcoes={municipios}
+                    onChange={(m) => setFormData(p => ({ ...p, municipio: m }))}
+                    placeholder="Selecione o município"
+                    buscaPlaceholder="Digite o nome..."
+                    vazio="Nenhum município encontrado."
+                    carregando={carregandoMunicipios}
+                    className="!h-12 !bg-white !border-slate-300 !shadow-sm !text-slate-900 text-xs font-bold uppercase"
+                    largura={380}
+                  />
                 </div>
 
                 {/* Exames List - NEW INLINE WORKFLOW */}
-                <div className="md:col-span-6 pt-6 space-y-8">
-                  <div className="flex items-center justify-between pb-2 border-b border-slate-50">
-                    <h3 className="text-xs font-bold uppercase text-slate-500 tracking-wider flex items-center gap-2">
-                      <Plus className="h-4 w-4 text-teal-500" /> Detalhes dos Procedimentos
-                    </h3>
-                  </div>
+                <div className="md:col-span-6 pt-4 space-y-6 border-t border-slate-100 mt-2">
+                  <TituloSecao n={2} titulo="Exames" detalhe="Escolha o procedimento e a vaga disponível" />
 
                   {exams.map((exam, idx) => (
                     <div key={exam.id} className="space-y-6 animate-in fade-in slide-in-from-top-2 duration-500">
                       {/* Row Header: Procedure Selection & Inline Details if Selected */}
-                      <div className="bg-slate-50/50 p-4 rounded-2xl border border-slate-100 shadow-sm">
+                      <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80">
                         <div className="flex flex-wrap items-end gap-4">
                           <div className="flex-1 min-w-[240px] space-y-1">
-                            <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">Procedimento {idx + 1}</Label>
+                            <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Procedimento {idx + 1}</Label>
                             <div className="relative group">
                               <select 
                                 value={exam.procedure_name || ""} 
@@ -933,7 +938,7 @@ export default function AgendamentoTab() {
                                   setSelectedProcedureForVagas(val)
                                   setActiveExamId(exam.id)
                                 }}
-                                className="w-full h-12 bg-white border border-slate-200 px-4 rounded-xl text-[10px] font-bold text-slate-700 uppercase outline-none focus:border-teal-400 shadow-sm transition-all"
+                                className="w-full h-12 bg-white border border-slate-300 px-4 rounded-xl text-xs font-semibold text-slate-800 uppercase outline-none focus:border-teal-500 focus:ring-4 focus:ring-teal-500/15 shadow-sm transition-all"
                               >
                                 <option value="">SELECIONE UM PROCEDIMENTO...</option>
                                 {dynamicProcedures.map(p => <option key={p} value={p}>{p}</option>)}
@@ -960,11 +965,11 @@ export default function AgendamentoTab() {
                                 />
                               </div>
                               <div className="w-[130px] space-y-1 animate-in zoom-in-95 duration-300">
-                                <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">Data</Label>
+                                <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Data</Label>
                                 <Input type="date" value={exam.exam_date} onChange={e => updateExam(exam.id, 'exam_date', e.target.value)} className="h-12 bg-white border-slate-200 rounded-xl text-[10px] font-bold text-slate-700 text-center shadow-sm focus:border-teal-400 outline-none transition-colors" />
                               </div>
                               <div className="w-[100px] space-y-1 animate-in zoom-in-95 duration-300">
-                                <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">Horário</Label>
+                                <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Horário</Label>
                                 <Input type="time" value={exam.exam_time} onChange={e => updateExam(exam.id, 'exam_time', e.target.value)} className="h-12 bg-white border-slate-200 rounded-xl text-[10px] font-bold text-slate-700 text-center shadow-sm focus:border-teal-400 outline-none transition-colors" />
                               </div>
                             </>
@@ -997,10 +1002,10 @@ export default function AgendamentoTab() {
                             {isLoadingSlots && <Loader2 className="h-4 w-4 animate-spin text-teal-500" />}
                           </div>
                           
-                          <div className="bg-white border border-slate-200 rounded-2xl shadow-md overflow-hidden ring-4 ring-slate-50">
+                          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
                             <div className="max-h-[400px] overflow-y-auto">
                               <table className="w-full text-left border-collapse">
-                                <thead className="bg-teal-600 text-white sticky top-0 z-10">
+                                <thead className="bg-slate-50 text-slate-500 sticky top-0 z-10 border-b border-slate-200">
                                   <tr>
                                     <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider">Data / Dia</th>
                                     <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider text-right">Saldo</th>
@@ -1067,8 +1072,8 @@ export default function AgendamentoTab() {
                 </div>
               </div>
 
-              <div className="flex justify-end pt-6 border-t border-slate-100">
-                <Button type="submit" disabled={isSubmitting} className="h-14 px-10 bg-teal-500 hover:bg-teal-600 text-white rounded-xl font-bold uppercase tracking-wider text-xs shadow-sm gap-2 group">
+              <div className="sticky bottom-0 -mx-6 lg:-mx-8 -mb-6 lg:-mb-8 px-6 lg:px-8 py-4 bg-white/95 backdrop-blur border-t border-slate-200 rounded-b-3xl flex justify-end z-10">
+                <Button type="submit" disabled={isSubmitting} className="h-14 px-10 w-full sm:w-auto bg-teal-500 hover:bg-teal-600 text-white rounded-xl font-bold text-sm shadow-sm shadow-teal-500/25 gap-2 group">
                   {isSubmitting ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5 group-hover:scale-110 transition-transform" />}
                   Confirmar Agendamento
                 </Button>
@@ -1079,18 +1084,8 @@ export default function AgendamentoTab() {
 
         {/* HOLO MODELS SIDE */}
         <div className="xl:col-span-4 flex flex-col gap-6">
-          <div className="bg-white rounded-[2rem] p-8 border border-slate-100 shadow-sm flex flex-col items-center sticky top-8 overflow-hidden hover:shadow-md transition-shadow">
-            <div className="absolute top-0 right-0 w-20 h-20 bg-teal-50 blur-[40px] rounded-full" />
-            <HumanModel procedure={exams[0]?.procedure_name || ""} />
-            <div className="mt-8 p-5 bg-slate-50 border border-slate-100 rounded-2xl w-full text-center">
-              <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider leading-relaxed">
-                Análise estrutural para <span className="text-teal-600 font-black">{exams[0]?.procedure_name || "NÃO SELECIONADO"}</span>. Sistema de validação integrado.
-              </p>
-            </div>
-          </div>
-
           {/* LISTA DE AGENDADOS - RELOCATED TO SIDEBAR */}
-          <div className="bg-white rounded-[2rem] p-6 border border-slate-100 shadow-sm flex flex-col gap-6">
+          <div className="bg-white rounded-3xl p-6 border border-slate-200/70 shadow-sm flex flex-col gap-6 sticky top-4">
             <div className="flex flex-col gap-4">
               <h3 className="text-lg font-bold font-space text-slate-800 uppercase tracking-tight flex items-center gap-3">
                 <div className="p-2 bg-blue-50 text-blue-500 rounded-xl border border-blue-100 shadow-sm">
@@ -1119,16 +1114,13 @@ export default function AgendamentoTab() {
               ) : (
                 groupedAppointments.map(group => (
                   <div key={group.id} className="bg-white hover:bg-slate-50 border border-slate-200 rounded-2xl p-4 transition-colors group">
-                    <div className="flex items-start justify-between mb-3">
-                      <div className="h-8 w-8 rounded-lg bg-teal-50 border border-teal-100 flex items-center justify-center font-bold text-teal-600 text-xs shadow-sm group-hover:bg-teal-500 group-hover:text-white transition-colors">
-                        {group.patient_name.charAt(0)}
-                      </div>
-                      <span className="text-[8px] font-bold bg-cyan-50 text-cyan-600 border border-cyan-100 px-2 py-0.5 rounded-md uppercase tracking-wider">
-                        {group.all_procedures.length > 1 ? `${group.all_procedures.length} EX` : '1 EX'}
-                      </span>
-                    </div>
                     <div className="space-y-3">
-                      <p className="text-[11px] font-bold text-slate-800 uppercase tracking-tight truncate" title={group.patient_name}>{group.patient_name}</p>
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-bold text-slate-800 uppercase tracking-tight leading-tight" title={group.patient_name}>{group.patient_name}</p>
+                        <span className="shrink-0 text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-100 px-2 py-0.5 rounded-md">
+                          {group.all_procedures.length} {group.all_procedures.length === 1 ? "exame" : "exames"}
+                        </span>
+                      </div>
 
                       <div className="flex flex-col gap-1.5 max-h-32 overflow-y-auto pr-1">
                         {group.all_procedures.map((p: any) => (
@@ -1153,9 +1145,9 @@ export default function AgendamentoTab() {
                           </Button>
                           <Button
                             size="icon" variant="ghost"
-                            onClick={() => {
+                            onClick={async () => {
                               if (group.all_procedures.length > 1) {
-                                if (confirm(`Deseja cancelar TODOS os exames de ${group.patient_name}?`)) {
+                                if (await confirmar(`Deseja cancelar TODOS os exames de ${group.patient_name}?`)) {
                                   group.all_procedures.forEach((p: any) => cancelAppointment(p.id, group.patient_name))
                                 }
                               } else {
@@ -1192,6 +1184,18 @@ export default function AgendamentoTab() {
       `}</style>
 
       <ExamManagerModal isOpen={isManagerOpen} onOpenChange={setIsManagerOpen} onUpdate={loadConfig} />
+    </div>
+  )
+}
+
+function TituloSecao({ n, titulo, detalhe }: { n: number; titulo: string; detalhe?: string }) {
+  return (
+    <div className="flex items-center gap-3">
+      <span className="h-7 w-7 rounded-full bg-teal-600 text-white grid place-items-center text-xs font-bold shrink-0">{n}</span>
+      <div className="min-w-0">
+        <h3 className="text-sm font-bold text-slate-800 leading-tight">{titulo}</h3>
+        {detalhe && <p className="text-[11px] text-slate-400 font-medium">{detalhe}</p>}
+      </div>
     </div>
   )
 }

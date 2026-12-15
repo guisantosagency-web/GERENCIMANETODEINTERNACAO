@@ -375,3 +375,20 @@
 @media print {
   body { display: none !important; }
 }
+
+/* ─────────────────────────────────────────
+   FEEDBACK (avisos e confirmações — src/lib/feedback.tsx)
+───────────────────────────────────────── */
+@keyframes feedback-barra {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+.feedback-barra {
+  width: 100%;
+  animation-name: feedback-barra;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+[data-sonner-toast]:hover .feedback-barra {
+  animation-play-state: paused;
+}

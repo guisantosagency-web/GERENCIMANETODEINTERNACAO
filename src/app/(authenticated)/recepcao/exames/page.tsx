@@ -10,12 +10,13 @@ import FilaTab from "./fila-tab"
 import HistoricoTab from "./historico-tab"
 import SisregTab from "./sisreg-tab"
 import PacientesTab from "./pacientes-tab"
+import { cn } from "@/lib/utils"
 import { useAuth } from "@/lib/auth-context"
 import { useTabContext } from "@/lib/tab-context"
 
 export default function ExamesHubPage() {
   const { user } = useAuth()
-  const { activeTab, setActiveTab, setTabs, setModuleName } = useTabContext()
+  const { activeTab, setActiveTab, setModuleName } = useTabContext()
 
   const tabs = useMemo(() => [
     { id: "dashboard", label: "Dashboard", icon: BarChart2, adminOnly: false },
@@ -32,29 +33,41 @@ export default function ExamesHubPage() {
 
   useEffect(() => {
     setModuleName("Gestão de Exames")
-    setTabs(visibleTabs)
     if (!activeTab || !visibleTabs.find(t => t.id === activeTab)) {
       setActiveTab("dashboard")
     }
 
     return () => {
-      setTabs([])
       setModuleName("")
     }
-  }, [visibleTabs, setTabs, setModuleName, setActiveTab, activeTab])
+  }, [visibleTabs, setModuleName, setActiveTab, activeTab])
 
   return (
     <div className="space-y-6 animate-in fade-in duration-700">
-      {/* Compact Header */}
-      <div className="flex items-center gap-3">
-        <span className="relative flex h-2 w-2">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-        </span>
-        <p className="text-xs font-semibold text-slate-500 uppercase tracking-widest">Painel operacional em tempo real</p>
-      </div>
+      {/* Abas do módulo: todas visíveis, sem rolagem */}
+      <nav className="flex flex-wrap items-center gap-1 p-1.5 bg-slate-100 rounded-2xl w-fit max-w-full" aria-label="Seções de Exames">
+        {visibleTabs.map((tab) => {
+          const Icon = tab.icon
+          const ativa = activeTab === tab.id
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              aria-current={ativa ? "page" : undefined}
+              className={cn(
+                "group relative flex items-center gap-2 px-4 py-2.5 rounded-xl transition-all duration-300 whitespace-nowrap",
+                ativa ? "bg-white text-slate-800 shadow-sm font-bold" : "text-slate-500 hover:text-slate-700 hover:bg-white/60",
+              )}
+            >
+              <Icon className={cn("h-3.5 w-3.5 shrink-0 transition-colors", ativa ? "text-teal-500" : "group-hover:text-teal-500")} />
+              <span className="text-[11px] font-bold uppercase tracking-wide">{tab.label}</span>
+              {ativa && <span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-5 h-0.5 bg-teal-500 rounded-full" />}
+            </button>
+          )
+        })}
+      </nav>
 
-      <div className="pt-2">
+      <div>
         {activeTab === "dashboard" && <ExamesDashboardTab />}
         {activeTab === "pacientes" && <PacientesTab />}
         {activeTab === "vagas" && <VagasTab />}

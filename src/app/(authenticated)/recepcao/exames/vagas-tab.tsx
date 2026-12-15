@@ -11,6 +11,7 @@ import { Calendar } from "@/components/ui/calendar"
 import { useAuth } from "@/lib/auth-context"
 import { ExamManagerModal } from "@/components/exam-manager-modal"
 
+import { avisar, confirmar } from "@/lib/feedback"
 const FALLBACK_SLOT_PROCEDURES = [
   "Ultrassom",
   "Ecocardiograma",
@@ -75,18 +76,18 @@ export default function VagasTab() {
       const { error } = await supabase.from("exam_slots").upsert(inserts, { onConflict: "exam_date,procedure_name" })
       if (error) throw error
       setNewTotalSlots("")
-      alert(`Vagas salvas para ${selectedDates.length} dia(s).`)
+      avisar(`Vagas salvas para ${selectedDates.length} dia(s).`)
       loadSlots()
     } catch (e) {
       console.error(e)
-      alert("Erro ao salvar vagas.")
+      avisar("Erro ao salvar vagas.")
     } finally {
       setIsLoading(false)
     }
   }
 
   const handleDelete = async (id: string) => {
-    if (!confirm("Remover esta configuração de limite?")) return
+    if (!(await confirmar("Remover esta configuração de limite?"))) return
     try {
       await supabase.from("exam_slots").delete().eq("id", id)
       loadSlots()

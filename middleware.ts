@@ -20,8 +20,17 @@ export function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname
   const hasSession = request.cookies.has("hto_session")
 
+  // Rotas públicas: painel de chamada (TV da recepção) e imagens estáticas
+  // (inclui o manifesto e o service worker que permitem instalar o painel como app)
+  const isPublicRoute =
+    pathname === "/painel" ||
+    pathname.startsWith("/painel/") ||
+    pathname === "/painel.webmanifest" ||
+    pathname === "/painel-sw.js" ||
+    pathname.startsWith("/images/")
+
   // Proteção de rotas
-  if (!hasSession && pathname !== "/" && !pathname.startsWith("/api") && !pathname.startsWith("/_next") && pathname !== "/favicon.ico") {
+  if (!hasSession && !isPublicRoute && pathname !== "/" && !pathname.startsWith("/api") && !pathname.startsWith("/_next") && pathname !== "/favicon.ico") {
     return NextResponse.redirect(new URL("/", request.url))
   }
 
@@ -30,13 +39,14 @@ export function middleware(request: NextRequest) {
   }
 
   if (
+    pathname !== "/painel-sw.js" && (
     pathname.endsWith(".tsx") ||
     pathname.endsWith(".ts") ||
     pathname.endsWith(".jsx") ||
     pathname.endsWith(".js") ||
     pathname.endsWith(".json") ||
     pathname.includes("_next/static") ||
-    pathname.includes(".map")
+    pathname.includes(".map"))
   ) {
     // Permitir apenas assets necessários
     if (

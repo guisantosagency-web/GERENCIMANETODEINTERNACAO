@@ -11,6 +11,7 @@ import { Footer } from "@/components/footer"
 import { SidebarProvider, useSidebar } from "@/lib/sidebar-context"
 import { TabProvider } from "@/lib/tab-context"
 import { cn } from "@/lib/utils"
+import { consultorioDoUsuario } from "@/lib/consultorio"
 
 const adminRoutes = ["/dashboard", "/internacoes", "/admin", "/triagem", "/recepcao", "/portal", "/pacientes", "/resultados"]
 const userRoutes = ["/internacoes", "/triagem", "/recepcao", "/portal", "/resultados"]
@@ -28,6 +29,11 @@ function AuthenticatedLayoutContent({ children }: { children: React.ReactNode })
 
   useEffect(() => {
     if (!isLoading && user) {
+      // Contas de consultório só usam a tela do consultório
+      if (consultorioDoUsuario(user.username)) {
+        router.replace("/consultorio")
+        return
+      }
       const allowedRoutes = user.role === "admin" ? adminRoutes : userRoutes
       const hasAccess = allowedRoutes.some((route) => pathname.startsWith(route))
 
@@ -57,7 +63,7 @@ function AuthenticatedLayoutContent({ children }: { children: React.ReactNode })
     )
   }
 
-  if (!user) {
+  if (!user || consultorioDoUsuario(user.username)) {
     return null
   }
 

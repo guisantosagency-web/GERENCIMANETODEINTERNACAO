@@ -4,6 +4,7 @@ import type React from "react"
 import { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { useAuth, AuthProvider } from "@/lib/auth-context"
+import { consultorioDoUsuario } from "@/lib/consultorio"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -23,7 +24,7 @@ function LoginForm() {
 
   useEffect(() => {
     if (user && !authLoading) {
-      router.push("/dashboard")
+      router.push(consultorioDoUsuario(user.username) ? "/consultorio" : "/dashboard")
     }
   }, [user, authLoading, router])
 
@@ -46,7 +47,7 @@ function LoginForm() {
     setIsLoading(true)
     const success = await login(username, password)
     if (success) {
-      router.push("/dashboard")
+      router.push(consultorioDoUsuario(username) ? "/consultorio" : "/dashboard")
     } else {
       setError("Usuário ou senha incorretos. Tente novamente.")
       setIsLoading(false)

@@ -5,16 +5,18 @@ import { createBrowserClient } from "@supabase/ssr"
 import { 
   Users, Clock, Loader2, 
   Search, ChevronRight, X, 
-  CheckSquare, Plus, Trash2, AlertTriangle
+  CheckSquare, Plus, Trash2, AlertTriangle, Zap
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Sheet, SheetContent } from "@/components/ui/sheet"
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { format, parseISO, differenceInYears } from "date-fns"
 import { searchMasterPatients, upsertMasterPatient } from "@/lib/patient-search"
 import { useAuth } from "@/lib/auth-context"
 
+import { avisar } from "@/lib/feedback"
+import { cn } from "@/lib/utils"
 // ---------- Types ----------
 type ExamItem = { id: string; procedure_name: string; exam_type: string }
 
@@ -163,7 +165,7 @@ export default function ChegadaTab() {
     e.preventDefault()
     // Validate SISREG key if required
     if (isProtocoloSisreg && !formData.clave_sisreg.trim()) {
-      alert("Chave SISREG é obrigatória quando a unidade de origem é SISREG.")
+      avisar("Chave SISREG é obrigatória quando a unidade de origem é SISREG.")
       return
     }
     setIsLoading(true)
@@ -199,10 +201,10 @@ export default function ChegadaTab() {
 
       setSelectedAppt(null)
       loadData()
-      alert("Chegada confirmada!")
+      avisar("Chegada confirmada!")
     } catch (err) {
       console.error(err)
-      alert("Erro ao confirmar")
+      avisar("Erro ao confirmar")
     } finally {
       setIsLoading(false)
     }
@@ -304,7 +306,7 @@ export default function ChegadaTab() {
   const handleSubmitEncaixe = async (e: React.FormEvent) => {
     e.preventDefault()
     if (isEncaixeSisreg && !encaixeForm.chave_sisreg.trim()) {
-      alert("Chave SISREG é obrigatória quando a unidade de origem é SISREG.")
+      avisar("Chave SISREG é obrigatória quando a unidade de origem é SISREG.")
       return
     }
     setIsSubmittingEncaixe(true)
@@ -351,10 +353,10 @@ export default function ChegadaTab() {
       setEncaixeForm({ patient_name: "", cpf: "", sus: "", birth_date: "", priority: "Sem Prioridade", origin_id: "", chave_sisreg: "", new_origin_name: "" })
       setEncaixeExams([{ id: "1", procedure_name: defaultProc, exam_type: dynamicTypes[defaultProc]?.[0] || "" }])
       setSlotWarnings({})
-      alert(`Encaixe registrado: ${inserts.length} procedimento(s).`)
+      avisar(`Encaixe registrado: ${inserts.length} procedimento(s).`)
     } catch (err) {
       console.error(err)
-      alert("Erro ao registrar encaixe")
+      avisar("Erro ao registrar encaixe")
     } finally {
       setIsSubmittingEncaixe(false)
     }
@@ -369,6 +371,16 @@ export default function ChegadaTab() {
       (a.sus && a.sus.includes(searchTerm))
     )
   }, [appointments, searchTerm])
+
+  // Agrupa por horário do exame: "08:00" → pacientes
+  const porHorario = useMemo(() => {
+    const m = new Map<string, any[]>()
+    filteredAppointments.forEach(a => {
+      const h = String(a.exam_time || "--:--").slice(0, 5)
+      m.set(h, [...(m.get(h) || []), a])
+    })
+    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b))
+  }, [filteredAppointments])
 
   const calculatedAge = formData.birth_date ? differenceInYears(new Date(), parseISO(formData.birth_date)) : "--"
 
@@ -431,36 +443,79 @@ export default function ChegadaTab() {
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filteredAppointments.map(appt => (
-            <div
-              key={`${appt.patient_name}-${appt.exam_time}`}
-              onClick={() => handleSelectAppt(appt)}
-              className={`bg-white rounded-2xl p-5 border cursor-pointer group transition-all hover:shadow-md hover:border-teal-300 hover:-translate-y-0.5 ${selectedAppt?.patient_name === appt.patient_name && selectedAppt?.exam_time === appt.exam_time ? 'border-teal-400 shadow-md bg-teal-50/30' : 'border-slate-100 shadow-sm'}`}
-            >
-              <div className="flex items-center gap-4">
-                <div className="h-14 w-14 rounded-2xl bg-teal-50 border border-teal-100 flex items-center justify-center font-bold text-xl text-teal-600 group-hover:bg-teal-500 group-hover:text-white transition-colors shrink-0">
-                  {appt.patient_name.charAt(0)}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between mb-0.5">
-                    <span className="text-[10px] font-bold text-emerald-600 uppercase tracking-wider">{appt.exam_time}</span>
-                    <ChevronRight className="h-4 w-4 text-slate-300 group-hover:text-teal-500 transition-colors" />
-                  </div>
-                  <h4 className="text-sm font-bold text-slate-800 uppercase tracking-tight truncate">{appt.patient_name}</h4>
-                  <p className="text-[9px] font-bold text-slate-400 uppercase mt-0.5">
-                    {appt.raw_appointments.length > 1 ? `${appt.raw_appointments.length} PROCEDIMENTOS` : appt.procedure_name}
-                  </p>
-                </div>
-              </div>
-            </div>
-          ))}
+        <div className="bg-white rounded-3xl overflow-hidden border border-slate-200/70 shadow-sm">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm min-w-[760px]">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                  <th className="py-3.5 pl-6 pr-4 w-24">Horário</th>
+                  <th className="py-3.5 px-4">Paciente</th>
+                  <th className="py-3.5 px-4 w-28">Idade</th>
+                  <th className="py-3.5 px-4">Município</th>
+                  <th className="py-3.5 px-4">Exames</th>
+                  <th className="py-3.5 pl-4 pr-6 w-44 text-right">Ação</th>
+                </tr>
+              </thead>
+              {porHorario.map(([hora, lista]) => (
+                <tbody key={hora} className="divide-y divide-slate-100">
+                  <tr className="bg-teal-50/60 border-y border-teal-100">
+                    <td colSpan={6} className="py-2 pl-6 pr-6">
+                      <span className="inline-flex items-center gap-2 text-xs font-bold text-teal-700 tabular-nums">
+                        <Clock className="h-3.5 w-3.5" /> {hora}
+                        <span className="font-semibold text-teal-600/80">· {lista.length} {lista.length === 1 ? "paciente" : "pacientes"}</span>
+                      </span>
+                    </td>
+                  </tr>
+                  {lista.map(appt => {
+                    const ativo = selectedAppt?.patient_name === appt.patient_name && selectedAppt?.exam_time === appt.exam_time
+                    const anos = appt.birth_date ? differenceInYears(new Date(), parseISO(appt.birth_date)) : null
+                    const prio = appt.priority && appt.priority !== "Sem Prioridade"
+                    return (
+                      <tr
+                        key={`${appt.patient_name}-${appt.exam_time}`}
+                        onClick={() => handleSelectAppt(appt)}
+                        className={cn("group cursor-pointer transition-colors hover:bg-teal-50/40", ativo && "bg-teal-50/70")}
+                      >
+                        <td className="py-3.5 pl-6 pr-4 text-xs font-bold text-slate-500 tabular-nums">{String(appt.exam_time || "--:--").slice(0, 5)}</td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="min-w-0">
+                              <p className="truncate text-[13px] font-bold text-slate-800 uppercase tracking-tight">{appt.patient_name}</p>
+                              {prio && <span className="mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-orange-500 text-white text-[10px] font-bold"><Zap className="h-3 w-3" />{appt.priority}</span>}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 whitespace-nowrap">{anos !== null ? `${anos} anos` : <span className="text-slate-300">—</span>}</td>
+                        <td className="py-3.5 px-4 text-xs font-medium text-slate-600 uppercase">{appt.municipio || <span className="text-slate-300">—</span>}</td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex flex-wrap gap-1.5">
+                            {appt.raw_appointments.map((r: any) => (
+                              <span key={r.id} className="px-2 py-0.5 rounded-lg bg-slate-100 text-[10px] font-bold uppercase text-slate-600 whitespace-nowrap">
+                                {r.procedure_name}{r.exam_type ? <span className="text-slate-400"> · {r.exam_type}</span> : null}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="py-3.5 pl-4 pr-6 text-right">
+                          <span className="inline-flex h-9 px-3.5 rounded-xl text-[11px] font-bold text-teal-700 bg-teal-50 border border-teal-100 items-center gap-1.5 group-hover:bg-teal-500 group-hover:text-white group-hover:border-teal-500 transition-colors whitespace-nowrap">
+                            Registrar chegada <ChevronRight className="h-3.5 w-3.5" />
+                          </span>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              ))}
+            </table>
+          </div>
         </div>
       )}
 
       {/* ============ SLIDE-IN ARRIVAL PROTOCOL ============ */}
       <Sheet open={!!selectedAppt} onOpenChange={open => !open && setSelectedAppt(null)}>
         <SheetContent side="right" className="w-[500px] sm:max-w-[540px] p-0 border-l border-slate-200 bg-slate-50 flex flex-col shadow-xl overflow-hidden">
+          <SheetTitle className="sr-only">Detalhes do paciente</SheetTitle>
+          <SheetDescription className="sr-only">Detalhes do paciente na fila de exames</SheetDescription>
           <div className="p-6 bg-teal-500 text-white shrink-0">
             <div className="flex items-center justify-between mb-3">
               <div className="h-9 w-9 bg-white/20 rounded-xl flex items-center justify-center">
@@ -585,6 +640,8 @@ export default function ChegadaTab() {
       {/* ============ ENCAIXE SHEET ============ */}
       <Sheet open={showEncaixe} onOpenChange={setShowEncaixe}>
         <SheetContent side="right" className="w-[500px] sm:max-w-[560px] p-0 border-l border-slate-200 bg-slate-50 flex flex-col shadow-xl overflow-hidden">
+          <SheetTitle className="sr-only">Registro de chegada</SheetTitle>
+          <SheetDescription className="sr-only">Registro de chegada na fila de exames</SheetDescription>
           <div className="p-6 bg-orange-500 text-white shrink-0">
             <div className="flex items-center justify-between mb-3">
               <div className="h-9 w-9 bg-white/20 rounded-xl flex items-center justify-center">

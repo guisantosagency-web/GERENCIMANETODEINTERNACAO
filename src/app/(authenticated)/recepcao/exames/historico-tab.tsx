@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { format, parseISO, startOfMonth, endOfMonth } from "date-fns"
+import { format, parseISO, startOfMonth, endOfMonth, startOfWeek, endOfWeek } from "date-fns"
+import { cn } from "@/lib/utils"
 import { ptBR } from "date-fns/locale"
 import { useAuth } from "@/lib/auth-context"
 
@@ -118,7 +119,7 @@ export default function HistoricoTab() {
     return n
   }
 
-  const filteredAppointments = useMemo(() => {
+  const baseAppointments = useMemo(() => {
     return appointments.filter(appt => {
       const searchLower = searchTerm.toLowerCase()
       const matchesSearch = !searchTerm ||
@@ -128,12 +129,23 @@ export default function HistoricoTab() {
 
       const matchesProcedure = selectedProcedures.length === 0 || selectedProcedures.includes(normalizeProcedureName(appt.procedure_name))
       const matchesType = selectedTypes.length === 0 || selectedTypes.includes(appt.exam_type)
-      const matchesStatus = selectedStatuses.length === 0 || selectedStatuses.includes(appt.status)
       const matchesReceptionist = !selectedReceptionist || appt.receptionist_name === selectedReceptionist
 
-      return matchesSearch && matchesProcedure && matchesType && matchesStatus && matchesReceptionist
+      return matchesSearch && matchesProcedure && matchesType && matchesReceptionist
     })
-  }, [appointments, searchTerm, selectedProcedures, selectedTypes, selectedStatuses, selectedReceptionist])
+  }, [appointments, searchTerm, selectedProcedures, selectedTypes, selectedReceptionist])
+
+  const filteredAppointments = useMemo(
+    () => selectedStatuses.length === 0 ? baseAppointments : baseAppointments.filter(a => selectedStatuses.includes(a.status)),
+    [baseAppointments, selectedStatuses],
+  )
+  const contagemStatus = useMemo(() => {
+    const c: Record<string, number> = {}
+    baseAppointments.forEach(a => { c[a.status] = (c[a.status] || 0) + 1 })
+    return c
+  }, [baseAppointments])
+  const [limite, setLimite] = useState(50)
+  useEffect(() => { setLimite(50) }, [searchTerm, selectedProcedures, selectedTypes, selectedStatuses, selectedReceptionist, startDate, endDate])
 
   const availableProcedures = useMemo(() => {
     const set = new Set<string>()
@@ -229,213 +241,181 @@ export default function HistoricoTab() {
     printWindow.document.close()
   }
 
+  const ROTULO: Record<string, string> = { agendado: "Agendado", presente: "Aguardando", realizando: "Realizando", finalizado: "Finalizado", falta: "Falta" }
+  const COR: Record<string, { pill: string; ponto: string }> = {
+    agendado: { pill: "bg-sky-50 text-sky-700 border-sky-200", ponto: "bg-sky-500" },
+    presente: { pill: "bg-orange-50 text-orange-700 border-orange-200", ponto: "bg-orange-500" },
+    realizando: { pill: "bg-blue-50 text-blue-700 border-blue-200", ponto: "bg-blue-500" },
+    finalizado: { pill: "bg-emerald-50 text-emerald-700 border-emerald-200", ponto: "bg-emerald-500" },
+    falta: { pill: "bg-rose-50 text-rose-700 border-rose-200", ponto: "bg-rose-500" },
+  }
+  const corDe = (st: string) => COR[st] || { pill: "bg-slate-50 text-slate-600 border-slate-200", ponto: "bg-slate-400" }
+  // Agendamentos antigos gravaram o texto "LOGADO" em vez do nome de quem agendou
+  const atendente = (n?: string | null) => (!n ? "Sistema" : n.trim().toUpperCase() === "LOGADO" ? <span className="text-slate-300 normal-case font-medium">Não registrado</span> : n)
+  const hojeIso = format(new Date(), "yyyy-MM-dd")
+  const atalhos = [
+    { r: "Hoje", i: hojeIso, f: hojeIso },
+    { r: "Esta semana", i: format(startOfWeek(new Date(), { weekStartsOn: 1 }), "yyyy-MM-dd"), f: format(endOfWeek(new Date(), { weekStartsOn: 1 }), "yyyy-MM-dd") },
+    { r: "Este mês", i: format(startOfMonth(new Date()), "yyyy-MM-dd"), f: format(endOfMonth(new Date()), "yyyy-MM-dd") },
+  ]
+  const filtrosAtivos = selectedProcedures.length > 0 || selectedTypes.length > 0 || selectedStatuses.length > 0 || !!searchTerm || !!selectedReceptionist
+  const visiveis = filteredAppointments.slice(0, limite)
+
   return (
-    <div className="space-y-10 animate-in fade-in slide-in-from-bottom-4 duration-1000 relative pb-40">
-      {/* FILTROS PREMIUM */}
-      <div className="bg-white rounded-3xl p-8 lg:p-10 shadow-sm border border-slate-100 relative overflow-hidden">
-        <div className="flex flex-col gap-8">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-teal-50 text-teal-600 rounded-2xl shadow-sm border border-teal-100">
-                <Clock className="h-6 w-6" />
-              </div>
-              <div>
-                <h2 className="text-2xl font-bold font-space uppercase tracking-tight text-slate-800 leading-tight">Histórico Auditável</h2>
-                <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mt-1">Terminal de Consulta e Relatórios</p>
-              </div>
-            </div>
-            
-            <Button 
-              onClick={generateRelatorioPDF}
-              className="h-12 px-8 rounded-xl bg-teal-500 text-white font-bold uppercase tracking-wider text-[11px] hover:bg-teal-600 transition-all shadow-sm group"
-            >
-              <Download className="h-4 w-4 mr-2 group-hover:translate-y-0.5 transition-transform" />
-              Exportar Protocolo
-            </Button>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-12 gap-6 bg-slate-50 p-6 rounded-2xl border border-slate-100">
-            <div className="xl:col-span-4 space-y-2">
-              <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">Identificação / Busca Geral</Label>
-              <div className="relative group">
-                <Input
-                  placeholder="NOME, CPF OU SUS..."
-                  value={searchTerm}
-                  onChange={e => setSearchTerm(e.target.value)}
-                  className="pl-12 h-12 bg-white border-slate-200 rounded-xl text-[11px] font-bold uppercase text-slate-700 transition-all focus:border-teal-400 shadow-sm outline-none"
-                />
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400 group-focus-within:text-teal-500" />
-              </div>
-            </div>
-
-            <div className="xl:col-span-2 space-y-2">
-              <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">Data Inicial</Label>
-              <Input
-                type="date"
-                value={startDate}
-                onChange={e => setStartDate(e.target.value)}
-                className="h-12 px-4 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 uppercase focus:border-teal-400 shadow-sm outline-none"
-              />
-            </div>
-
-            <div className="xl:col-span-2 space-y-2">
-              <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">Data Final</Label>
-              <Input
-                type="date"
-                value={endDate}
-                onChange={e => setEndDate(e.target.value)}
-                className="h-12 px-4 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 uppercase focus:border-teal-400 shadow-sm outline-none"
-              />
-            </div>
-
-            <div className="xl:col-span-2">
-              <MultiSelect
-                label="Procedimento"
-                options={availableProcedures}
-                selected={selectedProcedures}
-                onChange={setSelectedProcedures}
-                icon={Activity}
-              />
-            </div>
-
-            <div className="xl:col-span-2">
-              <MultiSelect
-                label="Exame / Tipo"
-                options={availableTypes}
-                selected={selectedTypes}
-                onChange={setSelectedTypes}
-                icon={Search}
-              />
-            </div>
-
-            <div className="xl:col-span-2 space-y-2">
-              <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">Atendente</Label>
-              <select
-                value={selectedReceptionist}
-                onChange={e => setSelectedReceptionist(e.target.value)}
-                className="w-full h-12 bg-white border border-slate-200 px-4 rounded-xl text-[10px] font-bold uppercase text-slate-700 shadow-sm focus:border-teal-400 outline-none cursor-pointer"
-              >
-                <option value="">TODOS</option>
-                {receptionists.map(r => <option key={r} value={r}>{r}</option>)}
-              </select>
-            </div>
-
-            <div className="xl:col-span-2 flex items-end">
-              <div className="w-full h-12 bg-teal-50 rounded-xl border border-teal-100 flex flex-col items-center justify-center">
-                <p className="text-[8px] font-bold text-teal-600/70 uppercase tracking-widest">Registros</p>
-                <p className="text-lg font-bold text-teal-700 leading-none">{filteredAppointments.length}</p>
-              </div>
+    <div className="space-y-5 animate-in fade-in duration-500 pb-24">
+      {/* FILTROS */}
+      <div className="bg-white rounded-2xl p-4 md:p-5 shadow-sm border border-slate-100 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="h-11 w-11 rounded-xl bg-teal-50 text-teal-600 border border-teal-100 grid place-items-center"><Clock className="h-5 w-5" /></div>
+            <div>
+              <h2 className="text-base font-bold text-slate-800 leading-tight">Histórico de exames</h2>
+              <p className="text-[11px] text-slate-400 font-medium">
+                <b className="text-slate-600 tabular-nums">{filteredAppointments.length.toLocaleString("pt-BR")}</b> {filteredAppointments.length === 1 ? "registro" : "registros"} no período
+              </p>
             </div>
           </div>
+          <Button onClick={generateRelatorioPDF} className="h-11 px-5 rounded-xl bg-teal-500 text-white font-bold text-xs hover:bg-teal-600 shadow-sm gap-2">
+            <Download className="h-4 w-4" /> Exportar relatório
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-3">
+          <div className="lg:col-span-4 space-y-1.5">
+            <Label className="text-[11px] font-semibold text-slate-600 ml-1">Busca</Label>
+            <div className="relative">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+              <Input placeholder="Nome, CPF ou cartão SUS" value={searchTerm} onChange={e => setSearchTerm(e.target.value)}
+                className="pl-10 h-12 bg-white border-slate-200 rounded-xl text-xs font-semibold text-slate-700 shadow-sm focus:border-teal-400" />
+            </div>
+          </div>
+          <div className="lg:col-span-2 space-y-1.5">
+            <Label className="text-[11px] font-semibold text-slate-600 ml-1">De</Label>
+            <Input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="h-12 px-4 bg-white border-slate-200 rounded-xl text-xs font-semibold text-slate-700 shadow-sm focus:border-teal-400" />
+          </div>
+          <div className="lg:col-span-2 space-y-1.5">
+            <Label className="text-[11px] font-semibold text-slate-600 ml-1">Até</Label>
+            <Input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="h-12 px-4 bg-white border-slate-200 rounded-xl text-xs font-semibold text-slate-700 shadow-sm focus:border-teal-400" />
+          </div>
+          <div className="lg:col-span-2"><MultiSelect label="Procedimento" options={availableProcedures} selected={selectedProcedures} onChange={setSelectedProcedures} icon={Activity} /></div>
+          <div className="lg:col-span-2"><MultiSelect label="Exame / tipo" options={availableTypes} selected={selectedTypes} onChange={setSelectedTypes} icon={Search} /></div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {atalhos.map(a => {
+            const ativo = startDate === a.i && endDate === a.f
+            return (
+              <button key={a.r} onClick={() => { setStartDate(a.i); setEndDate(a.f) }}
+                className={cn("h-9 px-3.5 rounded-xl text-xs font-bold border transition-all", ativo ? "bg-teal-600 border-teal-600 text-white" : "bg-white border-slate-200 text-slate-600 hover:border-teal-400 hover:text-teal-700")}>
+                {a.r}
+              </button>
+            )
+          })}
+          <span className="h-5 w-px bg-slate-200 mx-1" />
+          {Object.keys(ROTULO).filter(st => contagemStatus[st] || selectedStatuses.includes(st)).map(st => {
+            const ativo = selectedStatuses.includes(st)
+            return (
+              <button key={st} aria-pressed={ativo}
+                onClick={() => setSelectedStatuses(l => l.includes(st) ? l.filter(x => x !== st) : [...l, st])}
+                className={cn("h-9 pl-3 pr-2 rounded-xl text-xs font-bold border inline-flex items-center gap-2 transition-all", ativo ? "bg-slate-800 border-slate-800 text-white" : "bg-white border-slate-200 text-slate-600 hover:border-slate-300")}>
+                <span className={cn("h-2 w-2 rounded-full", corDe(st).ponto)} />{ROTULO[st]}
+                <span className={cn("min-w-5 h-5 px-1.5 rounded-lg grid place-items-center text-[10px] tabular-nums", ativo ? "bg-white/20" : "bg-slate-100 text-slate-600")}>{contagemStatus[st] || 0}</span>
+              </button>
+            )
+          })}
+          {receptionists.length > 0 && (
+            <select value={selectedReceptionist} onChange={e => setSelectedReceptionist(e.target.value)}
+              className="h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 outline-none focus:border-teal-400 cursor-pointer">
+              <option value="">Todos os atendentes</option>
+              {receptionists.map(r => <option key={r} value={r}>{r}</option>)}
+            </select>
+          )}
+          {filtrosAtivos && (
+            <button onClick={() => { setSelectedProcedures([]); setSelectedTypes([]); setSelectedStatuses([]); setSearchTerm(""); setSelectedReceptionist("") }}
+              className="h-9 px-3 rounded-xl text-xs font-bold text-rose-600 bg-rose-50 border border-rose-100 hover:bg-rose-100 ml-auto inline-flex items-center gap-1.5">
+              <Trash2 className="h-3.5 w-3.5" /> Limpar filtros
+            </button>
+          )}
         </div>
       </div>
 
       {loading ? (
-        <div className="h-64 flex flex-col items-center justify-center gap-4">
-          <Loader2 className="h-10 w-10 animate-spin text-teal-500" />
-          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Carregando Histórico...</p>
+        <div className="h-64 flex flex-col items-center justify-center gap-3">
+          <Loader2 className="h-9 w-9 animate-spin text-teal-500" />
+          <p className="text-xs font-semibold text-slate-400">Carregando histórico...</p>
         </div>
       ) : (
-        <div className="bg-white rounded-[2rem] overflow-hidden shadow-sm border border-slate-100">
+        <div className="bg-white rounded-3xl overflow-hidden shadow-sm border border-slate-200/70">
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full text-left text-sm min-w-[960px]">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-100">
-                  <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-slate-500">Paciente</th>
-                  <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-slate-500">Documentos</th>
-                  <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-slate-500">Exame</th>
-                  <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-slate-500">Data / Hora</th>
-                  <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-slate-500">Chave SISREG</th>
-                  <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-slate-500">Atendente</th>
-                  <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-slate-500">Status</th>
+                <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                  <th className="py-3.5 pl-6 pr-4">Paciente</th>
+                  <th className="py-3.5 px-4">Documentos</th>
+                  <th className="py-3.5 px-4">Exame</th>
+                  <th className="py-3.5 px-4">Data e hora</th>
+                  <th className="py-3.5 px-4">Chave SISREG</th>
+                  <th className="py-3.5 px-4">Atendente</th>
+                  <th className="py-3.5 pl-4 pr-6">Situação</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-50">
-                {filteredAppointments.length === 0 ? (
+              <tbody className="divide-y divide-slate-100">
+                {visiveis.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-8 py-20 text-center">
-                      <div className="flex flex-col items-center gap-4 opacity-40">
-                        <Search className="h-10 w-10 text-slate-400" />
-                        <p className="font-bold uppercase tracking-wider text-xs text-slate-500">Nenhum registro encontrado</p>
-                      </div>
+                      <div className="mx-auto h-14 w-14 rounded-2xl bg-slate-50 border border-slate-200 grid place-items-center mb-3"><Search className="h-6 w-6 text-slate-300" /></div>
+                      <p className="text-sm font-bold text-slate-600">Nenhum registro encontrado</p>
+                      <p className="text-xs text-slate-400 mt-1">Mude o período ou limpe os filtros.</p>
                     </td>
                   </tr>
-                ) : (
-                  filteredAppointments.map(appt => (
-                    <tr key={appt.id} onClick={() => setSelectedPatient(appt)} className="hover:bg-slate-50 transition-colors duration-200 cursor-pointer border-b border-slate-50">
-                      <td className="px-6 py-4">
+                ) : visiveis.map(appt => {
+                  const chave = (appt.chave_sisreg && !appt.chave_sisreg.includes('IMPORT_SISREG')) ? appt.chave_sisreg : null
+                  const cor = corDe(appt.status)
+                  return (
+                    <tr key={appt.id} onClick={() => setSelectedPatient(appt)} className="group cursor-pointer hover:bg-teal-50/40 transition-colors">
+                      <td className="py-3.5 pl-6 pr-4">
                         <div className="flex items-center gap-3">
-                          <div className="h-10 w-10 rounded-xl bg-teal-50 flex items-center justify-center font-bold text-teal-600 text-xs border border-teal-100">
-                            {appt.patient_name.charAt(0)}
-                          </div>
-                          <span className="font-bold text-slate-800 uppercase text-sm">{appt.patient_name}</span>
+                          <span className="font-bold text-slate-800 uppercase text-[13px] leading-tight">{appt.patient_name}</span>
                         </div>
                       </td>
-                      <td className="px-6 py-4">
-                        <div className="space-y-1">
-                          <p className="text-[9px] font-bold text-slate-500 uppercase">CPF: <span className="text-slate-700">{appt.cpf || "---"}</span></p>
-                          <p className="text-[9px] font-bold text-slate-500 uppercase">SUS: <span className="text-slate-700">{appt.sus || "---"}</span></p>
-                        </div>
+                      <td className="py-3.5 px-4 text-[11px] leading-5 whitespace-nowrap">
+                        <p className="text-slate-400 font-semibold">CPF <span className="font-mono text-slate-700">{appt.cpf || "—"}</span></p>
+                        <p className="text-slate-400 font-semibold">SUS <span className="font-mono text-slate-700">{appt.sus || "—"}</span></p>
                       </td>
-                      <td className="px-6 py-4">
-                        <div className="space-y-1">
-                          <p className="font-bold text-slate-800 text-xs uppercase">{appt.procedure_name}</p>
-                          <p className="text-[9px] font-bold text-slate-400 uppercase">{appt.exam_type}</p>
-                        </div>
+                      <td className="py-3.5 px-4">
+                        <p className="font-bold text-slate-800 text-xs uppercase leading-tight">{appt.procedure_name}</p>
+                        {appt.exam_type && <span className="mt-1 inline-block px-2 py-0.5 rounded-md bg-slate-100 text-[10px] font-bold text-slate-500 uppercase">{appt.exam_type}</span>}
                       </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-2 text-slate-600">
-                          <Calendar className="h-3 w-3 text-emerald-500" />
-                          <span className="text-xs font-bold uppercase tracking-tight">
-                            {format(parseISO(appt.exam_date), 'dd/MM/yyyy')}
-                          </span>
-                          <span className="text-xs font-bold text-slate-400 ml-1">{appt.exam_time}</span>
-                        </div>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <p className="text-xs font-bold text-slate-700 tabular-nums">{format(parseISO(appt.exam_date), 'dd/MM/yyyy')}</p>
+                        <p className="text-[11px] font-semibold text-slate-400 tabular-nums">{String(appt.exam_time || "").slice(0, 5)}</p>
                       </td>
-                      <td className="px-6 py-4">
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-purple-600 bg-purple-50 px-2.5 py-1 rounded-md inline-block border border-purple-100">
-                          {(appt.chave_sisreg && !appt.chave_sisreg.includes('IMPORT_SISREG')) ? appt.chave_sisreg : "N/A"}
+                      <td className="py-3.5 px-4">
+                        {chave ? <span className="text-[10px] font-bold uppercase tracking-wide text-purple-700 bg-purple-50 px-2.5 py-1 rounded-lg border border-purple-100">{chave}</span> : <span className="text-slate-300">—</span>}
+                      </td>
+                      <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 uppercase">{atendente(appt.receptionist_name)}</td>
+                      <td className="py-3.5 pl-4 pr-6">
+                        <span className={cn("inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-[11px] font-bold whitespace-nowrap", cor.pill)}>
+                          <span className={cn("h-2 w-2 rounded-full", cor.ponto)} />{ROTULO[appt.status] || appt.status}
                         </span>
-                      </td>
-                      <td className="px-6 py-4">
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-slate-600 bg-white border border-slate-200 shadow-sm px-2.5 py-1 rounded-md">
-                          {appt.receptionist_name || "SISTEMA"}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[9px] font-bold uppercase tracking-wider ${appt.status === 'presente' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' :
-                            appt.status === 'falta' ? 'bg-rose-50 text-rose-600 border border-rose-100' :
-                              'bg-cyan-50 text-cyan-600 border border-cyan-100'
-                          }`}>
-                          <div className={`w-1.5 h-1.5 rounded-full animate-pulse ${appt.status === 'presente' ? 'bg-emerald-500' :
-                              appt.status === 'falta' ? 'bg-rose-500' :
-                                'bg-cyan-500'
-                            }`} />
-                          {appt.status}
-                        </div>
                       </td>
                     </tr>
-                  ))
-                )}
+                  )
+                })}
               </tbody>
             </table>
           </div>
 
-          <div className="bg-slate-50 px-6 py-4 border-t border-slate-100 flex items-center justify-between">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Total de registros filtrados: <span className="text-slate-800">{filteredAppointments.length}</span>
-            </div>
-            <div className="flex items-center gap-3">
-              {(selectedProcedures.length > 0 || selectedStatuses.length > 0 || searchTerm) && (
-                <button
-                  onClick={() => { setSelectedProcedures([]); setSelectedStatuses([]); setSearchTerm("") }}
-                  className="text-[9px] font-bold uppercase tracking-wider text-rose-500 hover:text-rose-600 transition-colors px-3 py-1.5 bg-rose-50 rounded-md border border-rose-100"
-                >
-                  LIMPAR FILTROS ✕
+          {filteredAppointments.length > 0 && (
+            <div className="bg-slate-50 px-6 py-3.5 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3">
+              <span className="text-xs text-slate-500 tabular-nums">Mostrando <b className="text-slate-800">{visiveis.length.toLocaleString("pt-BR")}</b> de <b className="text-slate-800">{filteredAppointments.length.toLocaleString("pt-BR")}</b></span>
+              {filteredAppointments.length > limite && (
+                <button onClick={() => setLimite(l => l + 50)} className="h-9 px-4 rounded-xl text-xs font-bold text-teal-700 bg-white border border-teal-200 hover:bg-teal-50">
+                  Mostrar mais {Math.min(50, filteredAppointments.length - limite)}
                 </button>
               )}
             </div>
-          </div>
+          )}
         </div>
       )}
 

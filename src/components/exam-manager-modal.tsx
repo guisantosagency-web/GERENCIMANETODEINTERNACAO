@@ -8,6 +8,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { avisar, confirmar } from "@/lib/feedback"
 import {
   Sheet,
   SheetContent,
@@ -60,14 +61,14 @@ export function ExamManagerModal({ isOpen, onOpenChange, onUpdate }: ExamManager
       await loadData()
       onUpdate()
     } catch (e: any) {
-      alert("Erro ao adicionar procedimento: " + e.message)
+      avisar("Erro ao adicionar procedimento: " + e.message)
     } finally {
       setIsSaving(false)
     }
   }
 
   const handleDeleteProc = async (id: string, name: string) => {
-    if (!confirm(`Deseja realmente excluir o procedimento ${name}? Isso pode afetar agendamentos e configurações de vagas.`)) return
+    if (!(await confirmar(`Deseja realmente excluir o procedimento ${name}? Isso pode afetar agendamentos e configurações de vagas.`))) return
     setIsSaving(true)
     try {
       const { error } = await supabase.from("exam_procedures_list").delete().eq("id", id)
@@ -76,7 +77,7 @@ export function ExamManagerModal({ isOpen, onOpenChange, onUpdate }: ExamManager
       await loadData()
       onUpdate()
     } catch (e: any) {
-      alert("Erro ao excluir: " + e.message)
+      avisar("Erro ao excluir: " + e.message)
     } finally {
       setIsSaving(false)
     }
@@ -95,7 +96,7 @@ export function ExamManagerModal({ isOpen, onOpenChange, onUpdate }: ExamManager
       await loadData()
       onUpdate()
     } catch (e: any) {
-      alert("Erro ao adicionar tipo: " + e.message)
+      avisar("Erro ao adicionar tipo: " + e.message)
     } finally {
       setIsSaving(false)
     }
@@ -109,7 +110,7 @@ export function ExamManagerModal({ isOpen, onOpenChange, onUpdate }: ExamManager
       await loadData()
       onUpdate()
     } catch (e: any) {
-      alert("Erro ao excluir: " + e.message)
+      avisar("Erro ao excluir: " + e.message)
     } finally {
       setIsSaving(false)
     }

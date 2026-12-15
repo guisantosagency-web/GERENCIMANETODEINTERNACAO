@@ -8,7 +8,7 @@ export { type User, type Doctor, type Receptionist, type Patient } from "./data"
 export interface Logos { logo_hto: string | null; logo_maranhao: string | null; logo_instituto: string | null; logo_sus: string | null }
 export interface Procedencia { id: string; name: string }
 export interface VisitingHours { id: string; enfermaria: string; uti: string; trocas_acompanhantes: string }
-export interface DoctorSlot { id: string; doctor_id: string; date: string; max_slots: number }
+export interface DoctorSlot { id: string; doctor_id: string; date: string; max_slots: number; tipo?: string } // tipo: "Consulta" | "Retorno" (script 017)
 export interface Consultation {
   id: string
   patient_id?: number
@@ -27,6 +27,15 @@ export interface Consultation {
   destination?: string
   status: string
   created_at?: string
+  // Chegada / consultório (script 015_consultorios.sql)
+  tipo_consulta?: string
+  priority?: string
+  arrival_time?: string | null
+  called_at?: string | null
+  call_count?: number
+  consultorio?: string | null
+  // Encaixe de emergência (script 016_encaixe.sql): não ocupa vaga do médico
+  encaixe?: boolean
 }
 
 export interface AuthContextType {
@@ -64,10 +73,15 @@ export interface AuthContextType {
   updateVisitingHours: (h: Partial<Omit<VisitingHours, "id">>) => Promise<void>
   doctorSlots: DoctorSlot[]
   updateDoctorSlot: (s: Omit<DoctorSlot, "id">) => Promise<void>
+  deleteDoctorSlot: (s: { doctor_id: string; date: string; tipo?: string }) => Promise<void>
   consultations: Consultation[]
-  addConsultation: (c: Omit<Consultation, "id" | "status">) => Promise<{ success: boolean; message: string }>
+  addConsultation: (
+    c: Omit<Consultation, "id" | "status">,
+    opcoes?: { encaixe?: { tipo_consulta: string; priority: string } },
+  ) => Promise<{ success: boolean; message: string }>
   updateConsultation: (c: Consultation) => Promise<void>
   deleteConsultation: (id: string) => Promise<void>
+  confirmarChegadaConsulta: (id: string, dados: { tipo_consulta: string; priority: string } | null) => Promise<{ success: boolean; message: string }>
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -153,7 +167,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const cl = localStorage.getItem("hto_logos")
       const cpro = localStorage.getItem("hto_procedencias")
       const ch = localStorage.getItem("hto_visiting_hours")
+      const cds = localStorage.getItem("hto_doctor_slots")
+      const cc = localStorage.getItem("hto_consultations")
 
+      if (cds) setDoctorSlots(JSON.parse(cds))
+      if (cc) setConsultations(JSON.parse(cc))
       if (cp) setPatientsState(JSON.parse(cp))
       if (cd) setDoctorsState(JSON.parse(cd))
       else setDoctorsState(initialDoctors)
@@ -162,6 +180,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (cl) setLogos(JSON.parse(cl))
       if (cpro) setProcedenciasState(JSON.parse(cpro))
       if (ch) setVisitingHours(JSON.parse(ch))
+
+      // Consultas: só dos últimos 90 dias em diante (inclui as futuras).
+      // Carregar o histórico inteiro deixava a entrada no sistema cada vez mais lenta.
+      const inicioConsultas = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
 
       // Busca paralela otimizada
       const [pD, dD, rD, sD, proD, hD, dsD, cD] = await Promise.all([
@@ -172,7 +194,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         retry(() => supabase.from("procedencias").select("*").order("name", { ascending: true })),
         retry(() => supabase.from("visiting_hours").select("*").limit(1).maybeSingle()),
         retry(() => supabase.from("doctor_slots").select("*")),
-        retry(() => supabase.from("consultations").select("*").order("created_at", { ascending: false })),
+        retry(() => supabase.from("consultations").select("*").gte("date", inicioConsultas).order("created_at", { ascending: false })),
       ])
 
       if (pD.data) {
@@ -278,7 +300,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           procedencia: c.procedencia,
           destination: c.destination,
           status: c.status,
-          created_at: c.created_at
+          created_at: c.created_at,
+          tipo_consulta: c.tipo_consulta || "Primeira Consulta",
+          priority: c.priority || "Sem Prioridade",
+          arrival_time: c.arrival_time || null,
+          called_at: c.called_at || null,
+          call_count: c.call_count || 0,
+          consultorio: c.consultorio || null,
+          encaixe: !!c.encaixe,
         }))
         setConsultations(mc)
         localStorage.setItem("hto_consultations", JSON.stringify(mc))
@@ -292,16 +321,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const init = async () => {
       const u = localStorage.getItem("hto_user")
       if (u) setUser(JSON.parse(u))
-      await loadData()
+      // Com dados em cache, libera a tela na hora e atualiza do banco em segundo plano.
+      // Sem cache (primeiro acesso), espera a carga como antes.
+      const carga = loadData()
+      if (localStorage.getItem("hto_patients")) setIsLoading(false)
+      await carga
       setIsLoading(false)
     }
     init()
   }, [loadData])
 
+  // Recarrega em segundo plano: não liga o isLoading, que trocaria a tela inteira
+  // pelo "carregando" (a tela branca piscando)
   const refreshData = useCallback(async () => {
-    setIsLoading(true)
     await loadData()
-    setIsLoading(false)
   }, [loadData])
 
   const syncProcedencias = useCallback(async () => {
@@ -933,6 +966,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [visitingHours, supabase]
   )
 
+  // Cancela as vagas de um médico em um dia (abertas por engano). Os agendamentos já feitos não são apagados.
+  const deleteDoctorSlot = useCallback(
+    async (s: { doctor_id: string; date: string; tipo?: string }) => {
+      const tipo = s.tipo || "Consulta"
+      const { error } = await supabase.from("doctor_slots").delete().eq("doctor_id", s.doctor_id).eq("date", s.date).eq("tipo", tipo)
+      if (error) throw error
+      setDoctorSlots((prev) => {
+        const next = prev.filter(i => !(String(i.doctor_id) === String(s.doctor_id) && i.date === s.date && (i.tipo || "Consulta") === tipo))
+        localStorage.setItem("hto_doctor_slots", JSON.stringify(next))
+        return next
+      })
+    },
+    [supabase],
+  )
+
   const updateDoctorSlot = useCallback(
     async (s: Omit<DoctorSlot, "id">) => {
       try {
@@ -942,15 +990,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             doctor_id: s.doctor_id,
             date: s.date,
             max_slots: s.max_slots,
+            tipo: s.tipo || "Consulta",
             updated_at: new Date().toISOString()
-          }, { onConflict: "doctor_id,date" })
+          }, { onConflict: "doctor_id,date,tipo" })
           .select()
           .single()
 
         if (error) throw error
 
         setDoctorSlots((prev) => {
-          const exists = prev.findIndex(item => item.doctor_id === s.doctor_id && item.date === s.date)
+          const exists = prev.findIndex(item => item.doctor_id === s.doctor_id && item.date === s.date && (item.tipo || "Consulta") === (s.tipo || "Consulta"))
           let next
           if (exists >= 0) {
             next = [...prev]
@@ -963,21 +1012,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         })
       } catch (e) {
         console.error("Erro ao atualizar vagas:", e)
+        // Repassa o erro para a tela não mostrar "sucesso" quando o banco recusou
+        throw e
       }
     },
     [supabase]
   )
 
   const addConsultation = useCallback(
-    async (c: Omit<Consultation, "id" | "status">): Promise<{ success: boolean; message: string }> => {
+    async (
+      c: Omit<Consultation, "id" | "status">,
+      opcoes?: { encaixe?: { tipo_consulta: string; priority: string } },
+    ): Promise<{ success: boolean; message: string }> => {
       try {
-        console.log("Iniciando agendamento:", c)
+        const encaixe = opcoes?.encaixe
 
-        // Encontrar o slot do médico para o dia
-        const slot = doctorSlots.find(s => s.doctor_id === c.doctor_id && s.date === c.date)
-        const scheduledCount = consultations.filter(con => con.doctor_id === c.doctor_id && con.date === c.date).length
+        // Encontrar o slot do médico para o dia. Encaixes não ocupam vaga nem são barrados pelo limite.
+        // Consulta e Retorno têm vagas separadas
+        const modulo = (encaixe?.tipo_consulta ?? c.tipo_consulta) === "Retorno" ? "Retorno" : "Consulta"
+        const slot = doctorSlots.find(s => String(s.doctor_id) === String(c.doctor_id) && s.date === c.date && (s.tipo || "Consulta") === modulo)
+        const scheduledCount = consultations.filter(con => String(con.doctor_id) === String(c.doctor_id) && con.date === c.date && !con.encaixe && ((con.tipo_consulta === "Retorno") === (modulo === "Retorno"))).length
 
-        if (slot && scheduledCount >= slot.max_slots) {
+        if (!encaixe && slot && scheduledCount >= slot.max_slots) {
           return { success: false, message: `As vagas para este médico/dia já estão lotadas! (${scheduledCount}/${slot.max_slots})` }
         }
 
@@ -1052,13 +1108,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .insert([{
             ...c,
             patient_id: patient_id || null,
-            status: "Agendado"
+            status: "Agendado",
+            // Encaixe: o paciente já está na recepção, então entra direto na fila do médico
+            // pela ordem de chegada (mesmo fluxo da "Confirmar chegada")
+            ...(encaixe ? {
+              encaixe: true,
+              status: "Presente",
+              arrival_time: new Date().toISOString(),
+              tipo_consulta: encaixe.tipo_consulta,
+              priority: encaixe.priority,
+            } : {}),
           }])
           .select()
           .single()
 
         if (error) {
           console.error("Erro Supabase (Consultations):", error)
+          if (encaixe && /encaixe/i.test(error.message || "")) {
+            return { success: false, message: "Não foi possível lançar o encaixe. Rode o script 016_encaixe.sql no Supabase." }
+          }
           throw error
         }
 
@@ -1070,7 +1138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return next
         })
 
-        return { success: true, message: "Consulta agendada com sucesso!" }
+        return { success: true, message: encaixe ? "Encaixe lançado com sucesso!" : "Consulta agendada com sucesso!" }
       } catch (e: any) {
         console.error("Erro completo ao agendar consulta:", e)
         return {
@@ -1140,6 +1208,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         })
       } catch (e) {
         console.error("Erro ao atualizar consulta:", e)
+        // Repassa o erro para a tela não mostrar "sucesso" quando o banco recusou
+        throw e
       }
     },
     [supabase]
@@ -1157,6 +1227,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         console.error("Erro ao excluir consulta:", e)
       }
+    },
+    [supabase]
+  )
+
+  // Recepção confirma que o paciente chegou (status "Presente"): ele passa a aparecer
+  // na fila do consultório do médico. Com dados = null, desfaz a confirmação.
+  const confirmarChegadaConsulta = useCallback(
+    async (id: string, dados: { tipo_consulta: string; priority: string } | null) => {
+      const campos = dados
+        ? { status: "Presente", arrival_time: new Date().toISOString(), tipo_consulta: dados.tipo_consulta, priority: dados.priority }
+        : { status: "Agendado", arrival_time: null }
+      const { error } = await supabase
+        .from("consultations")
+        .update({ ...campos, updated_at: new Date().toISOString() })
+        .eq("id", id)
+      if (error) {
+        console.error("Erro ao confirmar chegada:", error)
+        return { success: false, message: "Não foi possível confirmar a chegada. Verifique se o script 015_consultorios.sql foi rodado no Supabase." }
+      }
+      setConsultations((prev) => {
+        const next = prev.map(con => con.id === id ? { ...con, ...campos } : con)
+        localStorage.setItem("hto_consultations", JSON.stringify(next))
+        return next
+      })
+      return { success: true, message: dados ? "Chegada confirmada!" : "Chegada desfeita." }
     },
     [supabase]
   )
@@ -1197,10 +1292,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       updateVisitingHours,
       doctorSlots,
       updateDoctorSlot,
+      deleteDoctorSlot,
       consultations,
       addConsultation,
       updateConsultation,
       deleteConsultation,
+      confirmarChegadaConsulta,
     }),
     [
       user,
@@ -1237,10 +1334,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       updateVisitingHours,
       doctorSlots,
       updateDoctorSlot,
+      deleteDoctorSlot,
       consultations,
       addConsultation,
       updateConsultation,
       deleteConsultation,
+      confirmarChegadaConsulta,
     ],
   )
 

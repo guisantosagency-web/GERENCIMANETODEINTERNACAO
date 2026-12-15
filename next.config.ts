@@ -1,6 +1,4 @@
 import type { NextConfig } from "next";
-import path from "node:path";
-const loaderPath = require.resolve('orchids-visual-edits/loader.js');
 
 const nextConfig: NextConfig = {
   experimental: {
@@ -24,14 +22,6 @@ const nextConfig: NextConfig = {
   eslint: {
     ignoreDuringBuilds: true,
   },
-  turbopack: {
-    rules: {
-      "*.{jsx,tsx}": {
-        loaders: [loaderPath]
-      }
-    }
-  }
 };
 
 export default nextConfig;
-// Orchids restart: 1767893757426

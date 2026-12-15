@@ -5,12 +5,14 @@ import { createBrowserClient } from "@supabase/ssr"
 import { 
   Play, Users, Loader2, 
   Clock, Printer, Trash2, CheckCircle2, X,
-  Edit2, UserMinus, RotateCcw
+  Edit2, UserMinus, RotateCcw, Volume2, MonitorPlay, Zap, Hourglass
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { format, parseISO, differenceInYears } from "date-fns"
+import { format, parseISO, differenceInYears, differenceInMinutes } from "date-fns"
+import { cn } from "@/lib/utils"
 import { useAuth } from "@/lib/auth-context"
 
+import { avisar, confirmar } from "@/lib/feedback"
 // --------- Types ---------
 type FilaItem = {
   id: string
@@ -46,12 +48,26 @@ function getParentCategory(name: string): string {
   return "OUTROS"
 }
 
+// Nome curto exibido e falado no Painel de Chamada para cada tipo de exame
+const NOME_NO_PAINEL: Record<string, string> = {
+  "TOMOGRAFIA": "TOMOGRAFIA",
+  "RAIO X": "RAIO X",
+  "ULTRASSONOGRAFIA": "ULTRASSOM",
+  "MAMOGRAFIA": "MAMOGRAFIA",
+  "ELETROCARDIOGRAMA": "ELETROCARDIOGRAMA",
+  "LABORATORIAIS": "LABORATÓRIO",
+}
+
 export default function FilaTab() {
   const [loading, setLoading] = useState(true)
   const [allData, setAllData] = useState<FilaItem[]>([])
   const [appointments, setAppointments] = useState<Record<string, GroupedFilaItem[]>>({})
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0])
-  const { logos } = useAuth()
+  const { logos, user } = useAuth()
+  const [callingKey, setCallingKey] = useState<string | null>(null)
+  const [filtro, setFiltro] = useState<"todos" | "presente" | "realizando" | "finalizado" | "falta">("todos")
+  const [agora, setAgora] = useState(() => new Date())
+  useEffect(() => { const t = setInterval(() => setAgora(new Date()), 30000); return () => clearInterval(t) }, [])
 
   const supabase = useMemo(() => createBrowserClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -139,18 +155,52 @@ export default function FilaTab() {
       loadData()
     } catch (err) {
       console.error(err)
-      alert("Erro ao atualizar status")
+      avisar("Erro ao atualizar status")
+    }
+  }
+
+  // Envia a chamada para o painel (/painel). Se for a primeira chamada,
+  // também muda o status do paciente para "realizando".
+  async function chamarPaciente(group: GroupedFilaItem, isRecall: boolean) {
+    const key = `${group.patient_name}-${group.arrival_time}`
+    setCallingKey(key)
+    try {
+      // No painel aparece só o tipo de exame (ex.: "ULTRASSOM"), sem a especificação
+      const exames = Array.from(new Set(
+        group.procedures.map(p => {
+          const cat = getParentCategory(p.name)
+          return cat === "OUTROS" ? (p.name || "EXAME").toUpperCase() : (NOME_NO_PAINEL[cat] || cat)
+        })
+      )).join(" • ")
+
+      const { error: callError } = await supabase.from("chamadas").insert({
+        tipo: "exame",
+        paciente: group.patient_name.toUpperCase(),
+        exame: exames,
+        referencia_ids: group.ids,
+        chamado_por: user?.name || null,
+      })
+      if (callError) {
+        console.error(callError)
+        avisar("Não foi possível enviar a chamada para o painel. Verifique se a tabela 'chamadas' foi criada no Supabase.")
+      }
+
+      if (!isRecall) {
+        await updateStatus(group.ids, 'realizando')
+      }
+    } finally {
+      setCallingKey(null)
     }
   }
 
   async function handleCancel(ids: string[], name: string) {
-    if (!confirm(`Remover os procedimentos de ${name} desta fila? Eles retornarão para o status 'agendado'.`)) return
+    if (!(await confirmar(`Remover os procedimentos de ${name} desta fila? Eles retornarão para o status 'agendado'.`))) return
     try {
       await supabase.from("exam_appointments").update({ status: 'agendado', arrival_time: null }).in("id", ids)
       loadData()
     } catch (err) {
       console.error(err)
-      alert("Erro ao cancelar")
+      avisar("Erro ao cancelar")
     }
   }
 
@@ -249,124 +299,134 @@ export default function FilaTab() {
       {/* HEADER */}
       <div className="bg-white rounded-2xl p-6 border border-slate-100 shadow-sm">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-orange-50 text-orange-500 rounded-xl border border-orange-100">
-              <Play className="h-6 w-6" />
-            </div>
-            <div>
-              <h2 className="text-xl font-bold text-slate-800 uppercase tracking-tight">Fila de Realização</h2>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-0.5">Terminal de Chamada Operacional</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2 flex flex-col">
-              <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider">Data de Referência</span>
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={e => setSelectedDate(e.target.value)}
-                className="bg-transparent border-none outline-none text-xs font-bold text-slate-700 p-0 mt-0.5"
-              />
-            </div>
-            <Button
-              onClick={generateRelatorio}
-              className="h-10 px-5 bg-teal-500 hover:bg-teal-600 text-white rounded-xl font-bold uppercase text-[10px] tracking-wider gap-2 shadow-sm"
-            >
-              <Printer className="h-4 w-4" />
-              Gerar Relatório
-            </Button>
-          </div>
+          {Object.keys(appointments).length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+          {([
+            { v: "todos", r: "Todos", cor: "slate" },
+            { v: "presente", r: "Aguardando", cor: "orange" },
+            { v: "realizando", r: "Realizando", cor: "blue" },
+            { v: "finalizado", r: "Finalizados", cor: "emerald" },
+            { v: "falta", r: "Faltas", cor: "rose" },
+          ] as const).map(f => {
+            const n = Object.values(appointments).flat().filter(g => f.v === "todos" || g.status === f.v).length
+            const ativo = filtro === f.v
+            return (
+              <button key={f.v} onClick={() => setFiltro(f.v)} aria-pressed={ativo}
+                className={cn("h-9 pl-3.5 pr-2.5 rounded-xl text-xs font-bold border inline-flex items-center gap-2.5 transition-all",
+                  ativo ? "bg-slate-800 border-slate-800 text-white shadow-sm" : "bg-white border-slate-200 text-slate-600 hover:border-slate-300")}>
+                {f.r}
+                <span className={cn("min-w-6 h-6 px-1.5 rounded-lg grid place-items-center text-[11px] tabular-nums", ativo ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600")}>{n}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
         </div>
       </div>
 
       {/* CONTENT */}
       {Object.keys(appointments).length === 0 ? (
-        <div className="bg-white rounded-2xl py-24 text-center border border-slate-100 shadow-sm">
-          <div className="flex flex-col items-center gap-4 opacity-40">
-            <div className="p-6 bg-slate-50 rounded-2xl border border-slate-200"><Users className="h-10 w-10 text-slate-400" /></div>
-            <p className="text-xs font-bold uppercase tracking-widest text-slate-500">Nenhum paciente em espera</p>
+        <div className="bg-white rounded-3xl py-24 text-center border border-slate-100 shadow-sm">
+          <div className="flex flex-col items-center gap-4">
+            <div className="p-6 bg-slate-50 rounded-3xl border border-slate-200"><Users className="h-10 w-10 text-slate-300" /></div>
+            <p className="text-sm font-bold text-slate-600">Nenhum paciente em espera</p>
+            <p className="text-xs text-slate-400">Quem chegar na recepção aparece aqui automaticamente.</p>
           </div>
         </div>
       ) : (
-        <div className="space-y-10">
-          {Object.keys(appointments).sort().map(category => (
-            <div key={category} className="space-y-4">
-              {/* Category header */}
+        <div className="space-y-8">
+          {Object.keys(appointments).sort().map(category => {
+            const lista = appointments[category].filter(g => filtro === "todos" || g.status === filtro)
+            if (lista.length === 0) return null
+            const naFila = appointments[category].filter(g => g.status === "presente").length
+            return (
+            <section key={category} className="space-y-3">
+              {/* Categoria */}
               <div className="flex items-center gap-3 px-1">
                 <div className="relative shrink-0">
-                  <div className="h-2 w-2 rounded-full bg-purple-500" />
-                  <div className="absolute inset-0 h-2 w-2 rounded-full bg-purple-500 animate-ping opacity-75" />
+                  <div className="h-2.5 w-2.5 rounded-full bg-purple-500" />
+                  <div className="absolute inset-0 h-2.5 w-2.5 rounded-full bg-purple-500 animate-ping opacity-60" />
                 </div>
-                <h3 className="text-sm font-bold text-purple-700 tracking-[0.2em] uppercase">{category}</h3>
-                <div className="h-px flex-1 bg-purple-100" />
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{appointments[category].length} Pacientes na Fila</span>
+                <h3 className="text-base font-bold text-purple-700 tracking-[0.18em] uppercase">{category}</h3>
+                <div className="h-px flex-1 bg-gradient-to-r from-purple-100 to-transparent" />
+                <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                  {lista.length} {lista.length === 1 ? "paciente" : "pacientes"}{naFila > 0 && <> · <b className="text-orange-600">{naFila} aguardando</b></>}
+                </span>
               </div>
 
-              {/* Table */}
-              <div className="bg-white rounded-3xl overflow-hidden border border-slate-100 shadow-sm">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-100 bg-slate-50/50">
-                      <th className="py-5 px-6 text-center text-[9px] font-bold uppercase tracking-widest text-slate-500">Chegada</th>
-                      <th className="py-5 px-6 text-[9px] font-bold uppercase tracking-widest text-slate-500">Paciente</th>
-                      <th className="py-5 px-6 text-[9px] font-bold uppercase tracking-widest text-slate-500">Exames / Especificações</th>
-                      <th className="py-5 px-6 text-center text-[9px] font-bold uppercase tracking-widest text-slate-500">Idade</th>
-                      <th className="py-5 px-6 text-center text-[9px] font-bold uppercase tracking-widest text-slate-500">Status</th>
-                      <th className="py-5 px-6 text-center text-[9px] font-bold uppercase tracking-widest text-slate-500">Ações</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-50">
-                    {appointments[category].map((group) => {
-                      const age = group.birth_date ? differenceInYears(new Date(), parseISO(group.birth_date)) : "--"
-                      return (
-                        <tr key={`${group.patient_name}-${group.arrival_time}`} className={`hover:bg-slate-50 transition-all group ${group.status === 'finalizado' ? 'opacity-50' : ''}`}>
-                          <td className="py-5 px-6 text-center text-xs font-bold text-slate-500">
-                            {group.arrival_time ? format(new Date(group.arrival_time), 'HH:mm') : '--:--'}
-                          </td>
-                          <td className="py-5 px-6">
-                            <div className="flex items-center gap-4">
-                              <div className={`h-10 w-10 rounded-2xl flex items-center justify-center font-bold text-xs shrink-0 shadow-sm border ${
-                                group.priority !== 'Sem Prioridade' ? 'bg-orange-100 text-orange-600 border-orange-200' : 'bg-slate-100 text-slate-500 border-slate-200'
-                              }`}>
-                                {group.patient_name.charAt(0)}
-                              </div>
-                              <div>
-                                <p className="font-bold text-slate-800 text-xs uppercase tracking-tight leading-tight">{group.patient_name}</p>
-                                <p className={`text-[9px] font-bold uppercase mt-0.5 ${group.priority !== 'Sem Prioridade' ? 'text-orange-500' : 'text-slate-400'}`}>
-                                  {group.priority !== 'Sem Prioridade' ? `⚡ ${group.priority}` : 'Atendimento Normal'}
-                                </p>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="py-5 px-6">
-                             <div className="flex flex-col gap-1.5">
-                               {group.procedures.map((p, idx) => (
-                                 <div key={p.id} className={`flex items-start gap-2 ${idx > 0 ? "pt-1.5 border-t border-slate-50" : ""}`}>
-                                   <div className="mt-1 h-1.5 w-1.5 rounded-full bg-teal-500 shrink-0" />
-                                   <div>
-                                     <p className="font-bold text-slate-700 text-[10px] uppercase leading-tight">{p.name}</p>
-                                     <p className="text-[9px] font-bold text-slate-400 uppercase mt-0.5 tracking-wider">{p.type || 'ESPECIFICAÇÃO GERAL'}</p>
-                                   </div>
-                                 </div>
-                               ))}
-                             </div>
-                          </td>
-                          <td className="py-5 px-6 text-center text-xs font-bold text-slate-500">{age} anos</td>
-                          <td className="py-5 px-6 text-center">
-                            <span className={`px-4 py-2 rounded-xl text-[9px] font-bold uppercase tracking-widest shadow-sm ${statusBadge(group.status)}`}>
-                              {group.status}
+              {/* Lista */}
+              <div className="bg-white rounded-3xl overflow-hidden border border-slate-200/70 shadow-sm">
+                <div className="hidden lg:grid grid-cols-[3rem_5.5rem_minmax(0,1.6fr)_minmax(0,1.6fr)_9rem_auto] gap-4 px-6 py-3 bg-slate-50 border-b border-slate-100 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                  <span className="text-center">Nº</span><span>Chegada</span><span>Paciente</span><span>Exames</span><span>Situação</span><span className="text-right pr-2">Ações</span>
+                </div>
+                <ul className="divide-y divide-slate-100">
+                  {lista.map((group, pos) => {
+                    const age = group.birth_date ? differenceInYears(new Date(), parseISO(group.birth_date)) : null
+                    const chegada = group.arrival_time ? new Date(group.arrival_time) : null
+                    const espera = chegada && ['presente', 'realizando'].includes(group.status) ? Math.max(0, differenceInMinutes(agora, chegada)) : null
+                    const prio = group.priority !== 'Sem Prioridade'
+                    const encerrado = group.status === 'finalizado'
+                    const cor = {
+                      presente: { faixa: "bg-orange-400", pill: "bg-orange-50 text-orange-700 border-orange-200", ponto: "bg-orange-500", rotulo: "Aguardando" },
+                      realizando: { faixa: "bg-blue-500", pill: "bg-blue-50 text-blue-700 border-blue-200", ponto: "bg-blue-500 animate-pulse", rotulo: "Realizando" },
+                      falta: { faixa: "bg-rose-400", pill: "bg-rose-50 text-rose-700 border-rose-200", ponto: "bg-rose-500", rotulo: "Falta" },
+                      finalizado: { faixa: "bg-emerald-400", pill: "bg-emerald-50 text-emerald-700 border-emerald-200", ponto: "bg-emerald-500", rotulo: "Finalizado" },
+                    }[group.status] || { faixa: "bg-slate-300", pill: "bg-slate-50 text-slate-600 border-slate-200", ponto: "bg-slate-400", rotulo: group.status }
+                    return (
+                      <li key={`${group.patient_name}-${group.arrival_time}`}
+                        className={cn("relative grid grid-cols-1 lg:grid-cols-[3rem_5.5rem_minmax(0,1.6fr)_minmax(0,1.6fr)_9rem_auto] gap-x-4 gap-y-3 items-center pl-6 pr-6 py-4 hover:bg-slate-50/70 transition-colors", encerrado && "opacity-60")}>
+                        <span className={cn("absolute left-0 top-0 bottom-0 w-1.5", cor.faixa)} />
+
+                        <span className="hidden lg:grid h-9 w-9 mx-auto rounded-xl bg-slate-100 text-slate-600 place-items-center text-xs font-bold tabular-nums">{pos + 1}</span>
+
+                        <div>
+                          <p className="text-sm font-bold text-slate-800 tabular-nums">{chegada ? format(chegada, 'HH:mm') : '--:--'}</p>
+                          {espera !== null && (
+                            <p className={cn("mt-0.5 text-[10px] font-bold inline-flex items-center gap-1", espera >= 30 ? "text-red-600" : espera >= 15 ? "text-amber-600" : "text-slate-400")}>
+                              <Hourglass className="h-3 w-3" /> {espera < 60 ? `${espera} min` : `${Math.floor(espera / 60)}h${String(espera % 60).padStart(2, '0')}`}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-800 text-sm uppercase tracking-tight leading-tight truncate">{group.patient_name}</p>
+                            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
+                              {age !== null && <span className="font-semibold">{age} anos</span>}
+                              {prio
+                                ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-orange-500 text-white text-[10px] font-bold"><Zap className="h-3 w-3" />{group.priority}</span>
+                                : <span className="text-slate-400">Atendimento normal</span>}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5 min-w-0">
+                          {group.procedures.map(p => (
+                            <span key={p.id} className="inline-flex flex-col px-2.5 py-1.5 rounded-xl bg-teal-50/70 border border-teal-100">
+                              <span className="text-[11px] font-bold text-teal-800 uppercase leading-tight">{p.name}</span>
+                              <span className="text-[9px] font-semibold text-teal-600/80 uppercase tracking-wide">{p.type || 'Especificação geral'}</span>
                             </span>
-                          </td>
-                          <td className="py-5 px-6 text-center">
-                            <div className="flex items-center justify-center gap-1.5">
+                          ))}
+                        </div>
+
+                        <div>
+                          <span className={cn("inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-[11px] font-bold", cor.pill)}>
+                            <span className={cn("h-2 w-2 rounded-full", cor.ponto)} />{cor.rotulo}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-start lg:justify-end gap-1.5">
                               {['presente', 'falta'].includes(group.status) && (
                                 <>
                                   <button
-                                    onClick={() => updateStatus(group.ids, 'realizando')}
-                                    title="Chamar Paciente"
-                                    className="h-9 px-4 bg-teal-500 hover:bg-teal-600 text-white rounded-xl text-[9px] font-bold uppercase tracking-widest transition-all shadow-sm flex items-center gap-2"
+                                    onClick={() => chamarPaciente(group, false)}
+                                    disabled={callingKey === `${group.patient_name}-${group.arrival_time}`}
+                                    title="Chamar Paciente no Painel"
+                                    className="h-9 px-4 bg-teal-500 hover:bg-teal-600 disabled:opacity-60 text-white rounded-xl text-[9px] font-bold uppercase tracking-widest transition-all shadow-sm flex items-center gap-2"
                                   >
-                                    <Play className="h-3.5 w-3.5" /> Chamada
+                                    {callingKey === `${group.patient_name}-${group.arrival_time}`
+                                      ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      : <Play className="h-3.5 w-3.5" />} Chamada
                                   </button>
                                   {group.status === 'presente' && (
                                     <button
@@ -388,6 +448,16 @@ export default function FilaTab() {
                                     className="h-9 px-4 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-[9px] font-bold uppercase tracking-widest transition-all shadow-sm flex items-center gap-2"
                                   >
                                     <CheckCircle2 className="h-3.5 w-3.5" /> Finalizar
+                                  </button>
+                                  <button
+                                    onClick={() => chamarPaciente(group, true)}
+                                    disabled={callingKey === `${group.patient_name}-${group.arrival_time}`}
+                                    title="Rechamar no Painel"
+                                    className="h-9 w-9 flex items-center justify-center bg-teal-50 text-teal-600 hover:bg-teal-500 hover:text-white disabled:opacity-60 rounded-xl transition-all border border-teal-100 shadow-sm"
+                                  >
+                                    {callingKey === `${group.patient_name}-${group.arrival_time}`
+                                      ? <Loader2 className="h-4 w-4 animate-spin" />
+                                      : <Volume2 className="h-4 w-4" />}
                                   </button>
                                   <button
                                     onClick={() => updateStatus(group.ids, 'presente')}
@@ -417,15 +487,14 @@ export default function FilaTab() {
                                 <X className="h-4 w-4" />
                               </button>
                             </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
+                      </li>
+                    )
+                  })}
+                </ul>
               </div>
-            </div>
-          ))}
+            </section>
+            )
+          })}
         </div>
       )}
     </div>

@@ -68,6 +68,10 @@ export function Header() {
   }
 
   const getModuleTitle = () => {
+    // Telas da Recepção: a rota manda. O nome gravado pela página de Exames ficava valendo
+    // (mostrava "Gestão de Exames" dentro de Consultas)
+    if (pathname.includes("/recepcao/consulta")) return "Gestão de Consultas"
+    if (pathname.includes("/recepcao/retorno")) return "Gestão de Retornos"
     if (moduleName) return moduleName
     if (pathname.includes("/recepcao")) return "Gestão de Exames"
     if (pathname.includes("/internacoes")) return "Gerenciamento de Internação"

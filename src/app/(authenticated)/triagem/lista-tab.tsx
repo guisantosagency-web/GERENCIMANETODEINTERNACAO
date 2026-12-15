@@ -36,6 +36,7 @@ import { toast } from "sonner"
 import { useAuth } from "@/lib/auth-context"
 import { useRef } from "react"
 
+import { confirmar } from "@/lib/feedback"
 export default function ListaTab() {
   const supabase = useMemo(() => createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!), [])
   const [loading, setLoading] = useState(true)
@@ -229,7 +230,7 @@ export default function ListaTab() {
   }
 
   const handleDelete = async (id: string) => {
-    if (!confirm("Deseja realmente excluir este atendimento? Esta ação não pode ser desfeita.")) return
+    if (!(await confirmar("Deseja realmente excluir este atendimento? Esta ação não pode ser desfeita."))) return
 
     const { error } = await supabase
       .from("surgery_triage")

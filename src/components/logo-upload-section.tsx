@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button"
 import { ImageIcon, Upload, Trash2, Check, Loader2 } from "lucide-react"
 
+import { avisar } from "@/lib/feedback"
 interface LogoUploadItemProps {
   title: string
   logoKey: "logo_hto" | "logo_maranhao" | "logo_instituto" | "logo_sus"
@@ -26,13 +27,13 @@ function LogoUploadItem({ title, logoKey, currentValue, onUpload }: LogoUploadIt
 
     // Validar tipo de arquivo
     if (!file.type.startsWith("image/")) {
-      alert("Por favor, selecione um arquivo de imagem válido.")
+      avisar("Por favor, selecione um arquivo de imagem válido.")
       return
     }
 
     // Validar tamanho (máx 2MB)
     if (file.size > 2 * 1024 * 1024) {
-      alert("A imagem deve ter no máximo 2MB.")
+      avisar("A imagem deve ter no máximo 2MB.")
       return
     }
 
@@ -46,12 +47,12 @@ function LogoUploadItem({ title, logoKey, currentValue, onUpload }: LogoUploadIt
         setIsUploading(false)
       }
       reader.onerror = () => {
-        alert("Erro ao ler o arquivo.")
+        avisar("Erro ao ler o arquivo.")
         setIsUploading(false)
       }
       reader.readAsDataURL(file)
     } catch {
-      alert("Erro ao fazer upload da imagem.")
+      avisar("Erro ao fazer upload da imagem.")
       setIsUploading(false)
     }
 

@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label"
 import { format } from "date-fns"
 import { Calendar, Save, CheckCircle, Flame, FileText } from "lucide-react"
 
+import { avisar } from "@/lib/feedback"
 export const EXAM_TYPES = [
   "Ultrassom",
   "Ecocardiograma",
@@ -79,7 +80,7 @@ export function DailyExamsModal({ isOpen, setIsOpen, onSuccess, existingRecord }
       }, 1000)
     } catch (e) {
       console.error(e)
-      alert("Erro ao salvar! Verifique se já existe um registro deste exame para a data informada.")
+      avisar("Erro ao salvar! Verifique se já existe um registro deste exame para a data informada.")
     } finally {
       setIsSubmitting(false)
     }

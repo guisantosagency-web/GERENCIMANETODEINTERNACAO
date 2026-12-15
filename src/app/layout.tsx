@@ -3,9 +3,7 @@ import type { Metadata, Viewport } from "next"
 import { Space_Grotesk, Outfit } from "next/font/google"
 import { Analytics } from "@vercel/analytics/next"
 import { SecurityShield } from "@/components/security-shield"
-import { VisualEditsMessenger } from "orchids-visual-edits";
-import ErrorReporter from "@/components/ErrorReporter";
-import Script from "next/script";
+import { FeedbackHost } from "@/lib/feedback"
 import "./globals.css"
 
 const spaceGrotesk = Space_Grotesk({ 
@@ -38,28 +36,12 @@ export default function RootLayout({
   return (
     <html lang="pt-BR" className={`${spaceGrotesk.variable} ${outfit.variable}`}>
       <body className="antialiased font-outfit bg-background text-foreground selection:bg-primary/30 selection:text-primary-foreground min-h-screen">
-        <Script
-          id="orchids-browser-logs"
-          src="https://slelguoygbfzlpylpxfs.supabase.co/storage/v1/object/public/scripts/orchids-browser-logs.js"
-          strategy="afterInteractive"
-          data-orchids-project-id="765d993f-cbc8-4432-89af-8e1fb3f8c868"
-        />
-        <ErrorReporter />
-        <Script
-          src="https://slelguoygbfzlpylpxfs.supabase.co/storage/v1/object/public/scripts//route-messenger.js"
-          strategy="afterInteractive"
-          data-target-origin="*"
-          data-message-type="ROUTE_CHANGE"
-          data-include-search-params="true"
-          data-only-in-iframe="true"
-          data-debug="true"
-        />
         <SecurityShield />
+        <FeedbackHost />
         <main className="relative z-0">
           {children}
         </main>
         <Analytics />
-        <VisualEditsMessenger />
       </body>
     </html>
   );

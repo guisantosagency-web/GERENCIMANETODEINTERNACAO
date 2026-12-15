@@ -191,7 +191,7 @@ export function AddReceptionistModal() {
 
                 {formData.allowedModules.includes("RECEPCAO") && (
                   <div className="ml-8 grid grid-cols-1 gap-2 border-l-2 border-purple-500/20 pl-4 py-1 animate-in slide-in-from-left-2 duration-300">
-                    {["EXAMES", "RETORNO", "CONSULTA"].map(sub => (
+                    {["EXAMES", "RETORNO", "CONSULTA", "VAGAS_CONSULTA","VAGAS_RETORNO"].map(sub => (
                       <div key={sub} className="flex items-center space-x-3 p-2 rounded-lg hover:bg-purple-500/5 transition-colors">
                         <Checkbox
                           id={`sub-${sub}`}
@@ -205,7 +205,7 @@ export function AddReceptionistModal() {
                             }))
                           }}
                         />
-                        <Label htmlFor={`sub-${sub}`} className="text-xs font-bold cursor-pointer">{sub}</Label>
+                        <Label htmlFor={`sub-${sub}`} className="text-xs font-bold cursor-pointer">{sub === "VAGAS_CONSULTA" ? "VAGAS DE CONSULTA (definir vagas dos médicos)" : sub === "VAGAS_RETORNO" ? "VAGAS DE RETORNO (definir vagas dos médicos)" : sub}</Label>
                       </div>
                     ))}
                   </div>

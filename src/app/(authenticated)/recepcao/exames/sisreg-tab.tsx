@@ -9,12 +9,15 @@ import { format } from "date-fns"
 import { useAuth } from "@/lib/auth-context"
 import { upsertMasterPatient } from "@/lib/patient-search"
 
+import { avisar, confirmar } from "@/lib/feedback"
+import { cn } from "@/lib/utils"
 export default function SisregTab() {
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'))
   const [imports, setImports] = useState<any[]>([])
   const [searchTerm, setSearchTerm] = useState("")
   const [isLoading, setIsLoading] = useState(false)
   const [processingId, setProcessingId] = useState<string | null>(null)
+  const [situacao, setSituacao] = useState<"todos" | "pendente" | "autorizado">("todos")
   
   const { user } = useAuth()
   const supabase = useMemo(() => createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!), [])
@@ -82,30 +85,30 @@ export default function SisregTab() {
       loadImports()
     } catch (e: any) {
       console.error(e)
-      alert(`Erro: ${e.message}`)
+      avisar(`Erro: ${e.message}`)
     } finally {
       setProcessingId(null)
     }
   }
 
   const handleUnconfirm = async (patient: any) => {
-    if (!confirm(`Deseja cancelar o agendamento de ${patient.patient_name}?`)) return
+    if (!(await confirmar(`Deseja cancelar o agendamento de ${patient.patient_name}?`))) return
     setIsLoading(true)
     try {
       await supabase.from("exam_appointments").delete().eq("sus", patient.cns).eq("exam_date", patient.exam_date).or(`chave_sisreg.eq.IMPORT_SISREG,chave_sisreg.eq.`)
       await supabase.from("exam_sisreg_import").update({ status: 'pending' }).in("id", patient.ids)
-      alert("Agendamento removido.")
+      avisar("Agendamento removido.")
       loadImports()
     } catch (e) {
       console.error(e)
-      alert("Erro ao desfazer.")
+      avisar("Erro ao desfazer.")
     } finally {
       setIsLoading(false)
     }
   }
 
   const handleDelete = async (ids: string[]) => {
-    if(!confirm("Remover registros?")) return
+    if(!(await confirmar("Remover registros?"))) return
     await supabase.from("exam_sisreg_import").delete().in("id", ids)
     loadImports()
   }
@@ -121,151 +124,142 @@ export default function SisregTab() {
     )
   }, [imports, searchTerm])
 
+  const contagem = {
+    todos: filteredImports.length,
+    pendente: filteredImports.filter(i => i.status !== 'confirmed').length,
+    autorizado: filteredImports.filter(i => i.status === 'confirmed').length,
+  }
+  const lista = filteredImports.filter(i => situacao === "todos" || (situacao === "autorizado") === (i.status === 'confirmed'))
+
   return (
-    <div className="space-y-10 animate-in fade-in slide-in-from-bottom-6 duration-1000 relative pb-32">
-      {/* TERMINAL HEADER SECTION */}
-      <div className="bg-white rounded-[3rem] p-8 lg:p-12 shadow-sm border border-slate-100 relative overflow-hidden">
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-10">
-          <div className="flex items-center gap-6">
-            <div className="relative group">
-              <div className="h-16 w-16 bg-teal-50 rounded-2xl flex items-center justify-center text-teal-600 shadow-sm border border-teal-100 relative">
-                <Globe className="h-8 w-8" />
-              </div>
-            </div>
+    <div className="space-y-5 animate-in fade-in duration-500 pb-24">
+      {/* BARRA DE CONTROLE */}
+      <div className="bg-white rounded-2xl p-4 md:p-5 border border-slate-100 shadow-sm space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+          <div className="flex items-center gap-3 lg:pr-4 lg:border-r lg:border-slate-100 shrink-0">
+            <div className="h-11 w-11 rounded-xl bg-teal-50 text-teal-600 border border-teal-100 grid place-items-center"><Globe className="h-5 w-5" /></div>
             <div>
-              <h2 className="text-3xl font-bold font-space uppercase tracking-tight text-slate-800 leading-tight">Triagem SISREG</h2>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-1">Terminal de Ingestão e Processamento</p>
+              <h2 className="text-base font-bold text-slate-800 leading-tight">Pacientes SISREG</h2>
+              <p className="text-[11px] text-slate-400 font-medium">Autorize a entrada dos importados</p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-5 bg-slate-50 border border-slate-200 p-5 rounded-3xl shadow-sm">
-            <div className="space-y-1.5 flex-1 min-w-[150px]">
-              <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">Monitoramento Data</Label>
-              <Input 
-                type="date" 
-                value={date} 
-                onChange={e => setDate(e.target.value)} 
-                className="h-12 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 w-full shadow-sm uppercase transition-colors focus:border-teal-400 outline-none" 
+          <div className="flex flex-wrap items-center gap-3 flex-1">
+            <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-1.5 flex flex-col min-w-[140px]">
+              <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider">Data</span>
+              <input type="date" value={date} onChange={e => setDate(e.target.value)} className="bg-transparent border-none outline-none text-xs font-bold text-slate-700 p-0 mt-0.5" />
+            </div>
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+              <Input
+                placeholder="Buscar por nome ou cartão SUS..."
+                value={searchTerm}
+                onChange={e => setSearchTerm(e.target.value)}
+                className="h-11 pl-10 bg-white border-slate-200 rounded-xl text-xs font-semibold text-slate-700 shadow-sm focus:border-teal-400"
               />
             </div>
-
-            <div className="space-y-1.5 flex-1 min-w-[280px]">
-              <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-2">Scanner de Paciente</Label>
-              <div className="relative group">
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-teal-500 transition-colors" />
-                <Input 
-                  placeholder="DIGITE NOME OU CNS..." 
-                  value={searchTerm}
-                  onChange={e => setSearchTerm(e.target.value)}
-                  className="h-12 pl-12 pr-4 bg-white border-slate-200 rounded-xl text-[11px] font-bold text-slate-700 shadow-sm uppercase transition-colors focus:border-teal-400 outline-none" 
-                />
-              </div>
-            </div>
-
-            <div className="flex items-end self-end shrink-0">
-              <Button 
-                onClick={loadImports} 
-                className="h-12 px-8 rounded-xl bg-teal-500 hover:bg-teal-600 text-white font-bold uppercase text-[10px] tracking-wider gap-3 shadow-sm transition-all"
-              >
-                <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} /> 
-                Sincronizar
-              </Button>
-            </div>
+            <Button onClick={loadImports} className="h-11 px-5 rounded-xl bg-teal-500 hover:bg-teal-600 text-white font-bold text-xs gap-2 shadow-sm">
+              <RefreshCw className={cn("h-4 w-4", isLoading && "animate-spin")} /> Sincronizar
+            </Button>
           </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {([
+            { v: "todos", r: "Todos" },
+            { v: "pendente", r: "Aguardando autorização" },
+            { v: "autorizado", r: "Autorizados" },
+          ] as const).map(f => {
+            const ativo = situacao === f.v
+            return (
+              <button key={f.v} onClick={() => setSituacao(f.v)} aria-pressed={ativo}
+                className={cn("h-9 pl-3.5 pr-2.5 rounded-xl text-xs font-bold border inline-flex items-center gap-2.5 transition-all",
+                  ativo ? "bg-slate-800 border-slate-800 text-white shadow-sm" : "bg-white border-slate-200 text-slate-600 hover:border-slate-300")}>
+                {f.r}
+                <span className={cn("min-w-5 h-5 px-1.5 rounded-lg grid place-items-center text-[10px] tabular-nums", ativo ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600")}>{contagem[f.v]}</span>
+              </button>
+            )
+          })}
         </div>
       </div>
 
-      {/* DATA FLOW MONITOR */}
-      <div className="space-y-6">
-        {isLoading && imports.length === 0 ? (
-          <div className="py-40 flex flex-col items-center justify-center gap-6">
-            <Loader2 className="h-16 w-16 text-teal-400 animate-spin" />
-            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 animate-pulse">Parseando Protocolos SISREG...</p>
-          </div>
-        ) : filteredImports.length === 0 ? (
-          <div className="py-40 bg-white rounded-[3rem] border border-slate-100 flex flex-col items-center justify-center text-center shadow-sm">
-             <div className="w-24 h-24 rounded-[2rem] bg-slate-50 border border-slate-200 flex items-center justify-center mb-6">
-               <Globe className="h-10 w-10 text-slate-300" />
-             </div>
-             <p className="text-sm font-bold uppercase tracking-widest text-slate-500">Nenhum Dado Recebido</p>
-             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-3 max-w-sm">Verifique a sincronização com o rádio-operador SISREG.</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-5">
-            {filteredImports.map((item, idx) => {
-              const isConfirmed = item.status === 'confirmed'
-              return (
-                <div key={idx} className={`bg-white p-6 lg:p-8 rounded-[2.5rem] relative group border transition-all duration-300 overflow-hidden shadow-sm hover:shadow-md ${isConfirmed ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-100 hover:border-teal-300'}`}>
-                   <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-8 pl-2">
-                      <div className="flex flex-1 items-center gap-6">
-                         <div className={`h-16 w-16 rounded-[1.5rem] flex items-center justify-center font-bold text-xl transition-colors border shrink-0 ${isConfirmed ? 'bg-emerald-500 text-white border-emerald-600' : 'bg-slate-50 text-slate-500 border-slate-200 group-hover:bg-teal-50 group-hover:text-teal-600 group-hover:border-teal-200'}`}>
-                            {item.patient_name.charAt(0)}
-                         </div>
-                         <div>
-                            <h4 className="text-xl font-bold text-slate-800 uppercase tracking-tight group-hover:text-teal-700 transition-colors">{item.patient_name}</h4>
-                            <div className="flex items-center gap-3 mt-2">
-                               <div className="px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-2 shadow-sm">
-                                  <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${isConfirmed ? 'bg-emerald-500' : 'bg-teal-400'}`} />
-                                  SUS: <span className="text-slate-700">{item.cns}</span>
-                               </div>
-                            </div>
-                         </div>
-                      </div>
-
-                      <div className="flex-1 max-w-2xl px-4 border-l border-slate-100">
-                         <div className="flex flex-wrap gap-2">
-                            {item.procedures.map((p: string, pi: number) => (
-                               <div key={pi} className="px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider hover:border-teal-300 transition-colors shadow-sm">
-                                  {p}
-                               </div>
-                            ))}
-                         </div>
-                      </div>
-
-                      <div className="flex items-center justify-end gap-3 shrink-0">
-                         {isConfirmed ? (
-                            <div className="flex flex-col items-end gap-3">
-                               <div className="px-5 py-2.5 bg-emerald-50 text-emerald-600 rounded-xl font-bold text-[10px] uppercase tracking-wider flex items-center gap-2 border border-emerald-100 shadow-sm">
-                                  <CheckCircle2 className="h-4 w-4" /> 
-                                  Autorizado
-                               </div>
-                               <Button 
-                                  variant="ghost"
-                                  onClick={() => handleUnconfirm(item)}
-                                  className="h-9 px-4 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors font-bold text-[9px] uppercase tracking-wider gap-2 border border-slate-100 hover:border-rose-100 shadow-sm"
-                               >
-                                  <Undo2 className="h-3 w-3" /> Desfazer
-                                </Button>
-                            </div>
-                         ) : (
-                            <Button 
-                              onClick={() => handleDirectSchedule(item)}
-                              disabled={processingId === item.cns}
-                              className="h-14 px-8 rounded-xl bg-teal-500 hover:bg-teal-600 text-white font-bold text-[10px] uppercase tracking-wider gap-3 shadow-sm transition-all group/btn"
-                            >
-                              {processingId === item.cns ? <Loader2 className="h-5 w-5 animate-spin" /> : <UserPlus className="h-5 w-5 group-hover/btn:scale-110 transition-transform" />}
-                              Autorizar Entrada
+      {/* LISTA */}
+      {isLoading && imports.length === 0 ? (
+        <div className="py-32 flex flex-col items-center justify-center gap-4">
+          <Loader2 className="h-10 w-10 text-teal-400 animate-spin" />
+          <p className="text-xs font-semibold text-slate-400">Carregando importação do SISREG...</p>
+        </div>
+      ) : lista.length === 0 ? (
+        <div className="py-24 bg-white rounded-3xl border border-slate-100 flex flex-col items-center text-center shadow-sm">
+          <div className="h-16 w-16 rounded-2xl bg-slate-50 border border-slate-200 grid place-items-center mb-4"><Globe className="h-7 w-7 text-slate-300" /></div>
+          <p className="text-sm font-bold text-slate-600">{imports.length === 0 ? "Nenhum paciente importado nesta data" : "Nenhum paciente neste filtro"}</p>
+          <p className="text-xs text-slate-400 mt-1">{imports.length === 0 ? "Escolha outra data ou clique em Sincronizar." : "Mude a situação ou a busca."}</p>
+        </div>
+      ) : (
+        <div className="bg-white rounded-3xl overflow-hidden border border-slate-200/70 shadow-sm">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm min-w-[860px]">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                  <th className="py-3.5 pl-6 pr-4">Paciente</th>
+                  <th className="py-3.5 px-4 w-52">Cartão SUS</th>
+                  <th className="py-3.5 px-4">Procedimentos</th>
+                  <th className="py-3.5 px-4 w-40">Situação</th>
+                  <th className="py-3.5 pl-4 pr-6 w-56 text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {lista.map((item, idx) => {
+                  const ok = item.status === 'confirmed'
+                  return (
+                    <tr key={item.cns ?? idx} className="relative hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3.5 pl-6 pr-4">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <p className="text-[13px] font-bold text-slate-800 uppercase tracking-tight leading-tight">{item.patient_name}</p>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-xs font-semibold text-slate-600 whitespace-nowrap">{item.cns}</td>
+                      <td className="py-3.5 px-4">
+                        <div className="flex flex-wrap gap-1.5">
+                          {item.procedures.map((p: string, pi: number) => (
+                            <span key={pi} className="px-2.5 py-1 rounded-lg bg-teal-50/70 border border-teal-100 text-[10px] font-bold uppercase text-teal-800">{p}</span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <span className={cn("inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-[11px] font-bold whitespace-nowrap",
+                          ok ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-amber-50 text-amber-700 border-amber-200")}>
+                          <span className={cn("h-2 w-2 rounded-full", ok ? "bg-emerald-500" : "bg-amber-500")} />
+                          {ok ? "Autorizado" : "Aguardando"}
+                        </span>
+                      </td>
+                      <td className="py-3.5 pl-4 pr-6">
+                        <div className="flex items-center justify-end gap-2">
+                          {ok ? (
+                            <Button variant="ghost" onClick={() => handleUnconfirm(item)} className="h-10 px-4 rounded-xl text-slate-500 hover:bg-rose-50 hover:text-rose-600 font-bold text-xs gap-2 border border-slate-200 hover:border-rose-200">
+                              <Undo2 className="h-3.5 w-3.5" /> Desfazer
                             </Button>
-                         )}
-                         
-                         {!isConfirmed && (
-                           <Button 
-                            variant="ghost" 
-                            onClick={() => handleDelete(item.ids)} 
-                            className="h-10 w-10 ml-2 rounded-xl text-slate-300 hover:bg-rose-50 hover:text-rose-500 transition-colors border border-transparent hover:border-rose-100 shadow-sm"
-                           >
-                              <Trash2 className="h-4 w-4" />
-                           </Button>
-                         )}
-                      </div>
-                   </div>
-                </div>
-              )
-            })}
+                          ) : (
+                            <>
+                              <Button onClick={() => handleDirectSchedule(item)} disabled={processingId === item.cns} className="h-10 px-4 rounded-xl bg-teal-500 hover:bg-teal-600 text-white font-bold text-xs gap-2 shadow-sm">
+                                {processingId === item.cns ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
+                                Autorizar entrada
+                              </Button>
+                              <Button variant="ghost" title="Remover da importação" onClick={() => handleDelete(item.ids)} className="h-10 w-10 rounded-xl text-slate-300 hover:bg-rose-50 hover:text-rose-500 border border-transparent hover:border-rose-100">
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
           </div>
-        )}
-      </div>
-
+        </div>
+      )}
     </div>
   )
 }

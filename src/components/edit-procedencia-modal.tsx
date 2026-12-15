@@ -18,6 +18,7 @@ import { Label } from "@/components/ui/label"
 import { useAuth } from "@/lib/auth-context"
 import { Pencil } from "lucide-react"
 
+import { avisar } from "@/lib/feedback"
 interface EditProcedenciaModalProps {
   procedencia: {
     id: string
@@ -39,9 +40,9 @@ export function EditProcedenciaModal({ procedencia }: EditProcedenciaModalProps)
     try {
       await editProcedencia(procedencia.id, name)
       setOpen(false)
-      alert("Unidade atualizada com sucesso! Todos os pacientes relacionados foram atualizados.")
+      avisar("Unidade atualizada com sucesso! Todos os pacientes relacionados foram atualizados.")
     } catch (error) {
-      alert(error instanceof Error ? error.message : "Erro ao atualizar unidade")
+      avisar(error instanceof Error ? error.message : "Erro ao atualizar unidade")
     } finally {
       setLoading(false)
     }

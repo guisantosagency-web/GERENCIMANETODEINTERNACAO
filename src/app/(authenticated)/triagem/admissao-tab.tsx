@@ -14,6 +14,7 @@ import { differenceInYears, parseISO } from "date-fns"
 import { useAuth } from "@/lib/auth-context"
 import { generateAdmissaoHtml } from "@/components/print-admissao-template"
 
+import { avisar, confirmar } from "@/lib/feedback"
 function getSupabase() {
   return createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
 }
@@ -250,7 +251,7 @@ export default function AdmissaoEnfermagemTab() {
   const handleImprimir = async (p: any, obj: any) => {
     const printWindow = window.open("", "_blank")
     if (!printWindow) {
-      alert("Por favor libere os pop-ups para imprimir a página.")
+      avisar("Por favor libere os pop-ups para imprimir a página.")
       return
     }
     
@@ -271,7 +272,7 @@ export default function AdmissaoEnfermagemTab() {
   }
 
   const handleExcluir = async (obj: any) => {
-    if (!window.confirm("Tem certeza que deseja excluir esta ficha de admissão? Esta ação não pode ser desfeita.")) {
+    if (!(await confirmar("Tem certeza que deseja excluir esta ficha de admissão? Esta ação não pode ser desfeita."))) {
       return
     }
 
@@ -284,9 +285,9 @@ export default function AdmissaoEnfermagemTab() {
       const { data } = await supabase.from('nursing_admissions').select('id, patient_id, prontuario, patient_name, created_at')
       if (data) setAdmissions(data)
       
-      alert("Ficha excluída com sucesso!")
+      avisar("Ficha excluída com sucesso!")
     } catch (err: any) {
-      alert("Erro ao excluir: " + err.message)
+      avisar("Erro ao excluir: " + err.message)
     }
   }
 
@@ -382,7 +383,7 @@ export default function AdmissaoEnfermagemTab() {
       setSuccess(true)
       setTimeout(() => setSuccess(false), 3000)
     } catch (err: any) {
-      alert("Erro ao salvar: " + err.message)
+      avisar("Erro ao salvar: " + err.message)
     } finally {
       setIsSaving(false)
     }
