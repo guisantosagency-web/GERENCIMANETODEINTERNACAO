@@ -2,6 +2,9 @@
 
 import { useState, useEffect, useMemo } from "react"
 import { createBrowserClient } from "@supabase/ssr"
+import { format } from "date-fns"
+import { ehPacienteTeste } from "@/lib/paciente-teste"
+import { dentroDoPeriodo, type Periodo } from "@/lib/periodo"
 import { 
   BarChart, 
   Bar, 
@@ -30,7 +33,7 @@ import {
   Cog
 } from "lucide-react"
 
-export default function DashboardTab() {
+export default function DashboardTab({ periodoGlobal }: { periodoGlobal?: Periodo } = {}) {
   const supabase = useMemo(() => createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!), [])
   const [loading, setLoading] = useState(true)
   const [data, setData] = useState<any[]>([])
@@ -49,13 +52,14 @@ export default function DashboardTab() {
   const fetchData = async () => {
     setLoading(true)
     const { data: records, error } = await supabase.from("surgery_triage").select("*")
-    if (!error) setData(records || [])
+    if (!error) setData((records || []).filter((r: any) => !ehPacienteTeste(r.patient_name, r.cpf)))
     setLoading(false)
   }
 
   // Filtered indicators
   const stats = useMemo(() => {
     const filtered = data.filter(r => {
+      if (periodoGlobal) return dentroDoPeriodo(r.created_at ? format(new Date(r.created_at), "yyyy-MM-dd") : "", periodoGlobal)
       const d = new Date(r.created_at)
       if (filter.period === 'day') {
         return d.getFullYear() === filter.year && (d.getMonth() + 1) === filter.month && d.getDate() === filter.day
@@ -83,7 +87,7 @@ export default function DashboardTab() {
     })
 
     return { total, launched, pending, rate, examCounts }
-  }, [data, filter])
+  }, [data, filter, periodoGlobal])
 
   const chartData = [
     { name: "Lançados", value: stats.launched, color: "#10b981" },
@@ -92,8 +96,8 @@ export default function DashboardTab() {
 
   return (
     <div className="space-y-12 animate-in fade-in slide-in-from-bottom-8 duration-700 pb-20">
-      {/* Time Filters - Premium Center Control */}
-      <div className="flex flex-col items-center gap-6">
+      {/* Time Filters - somem na central (o período vem do topo) */}
+      {!periodoGlobal && <div className="flex flex-col items-center gap-6">
         <div className="flex bg-slate-100 p-1.5 rounded-2xl border border-slate-200 shadow-inner">
            {['day', 'month', 'year'].map((p) => (
              <button
@@ -144,7 +148,7 @@ export default function DashboardTab() {
             </select>
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* Stats Grid - Glassmorphism & Depth */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">

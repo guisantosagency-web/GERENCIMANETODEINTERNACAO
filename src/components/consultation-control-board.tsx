@@ -10,6 +10,7 @@ import {
 import { addDays, format, isToday, parseISO, startOfToday } from "date-fns"
 import { ptBR } from "date-fns/locale"
 import { cn } from "@/lib/utils"
+import { ehPacienteTeste } from "@/lib/paciente-teste"
 import { ChegadaConsulta } from "@/components/consulta-chegada"
 import { acharVaga, doModulo, type ModuloConsulta } from "@/lib/modulo-consulta"
 import { EncaixeEmergencia } from "@/components/encaixe-emergencia"
@@ -66,8 +67,9 @@ export function ConsultationControlBoard({ modulo = "Consulta" }: { modulo?: Mod
     const doDia = useMemo(() => consultations.filter(c => c.date === data && doModulo(c, modulo)), [consultations, data, modulo])
 
     const contagem = useMemo(() => {
-        const n: Record<FiltroStatus, number> = { todos: doDia.length, Agendado: 0, Presente: 0, Atendido: 0, Falta: 0 }
-        doDia.forEach(c => { const g = grupoStatus(c.status); if (g in n) n[g]++ })
+        const reais = doDia.filter(c => !ehPacienteTeste(c.patient_name, c.cpf))
+        const n: Record<FiltroStatus, number> = { todos: reais.length, Agendado: 0, Presente: 0, Atendido: 0, Falta: 0 }
+        reais.forEach(c => { const g = grupoStatus(c.status); if (g in n) n[g]++ })
         return n
     }, [doDia])
 

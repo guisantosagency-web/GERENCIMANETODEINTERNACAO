@@ -14,7 +14,6 @@ import { cn } from "@/lib/utils"
 import { useSidebar } from "@/lib/sidebar-context"
 
 const adminMenuItems = [
-  { id: "portal",      href: "/portal",      label: "Módulos",    icon: LayoutGrid,     activeColor: "bg-teal-500 text-white",    iconColor: "text-teal-500" },
   { id: "dashboard",   href: "/dashboard",   label: "Dashboard",  icon: Activity,       activeColor: "bg-blue-500 text-white",    iconColor: "text-blue-500" },
   { id: "internacoes", href: "/internacoes", label: "Internações", icon: Users,          activeColor: "bg-purple-500 text-white",  iconColor: "text-purple-500" },
   { id: "triagem",     href: "/triagem",     label: "Triagem",    icon: ClipboardCheck, activeColor: "bg-emerald-500 text-white", iconColor: "text-emerald-500" },
@@ -52,7 +51,7 @@ export function Sidebar() {
       return true
     }).filter(item =>
       "modulo" in item ||
-      item.id === "portal" ||
+      item.id === "dashboard" ||
       item.id === "resultados" || 
       user?.allowedModules?.includes(item.id.toUpperCase()) ||
       user?.allowedModules?.includes(item.label.toUpperCase())

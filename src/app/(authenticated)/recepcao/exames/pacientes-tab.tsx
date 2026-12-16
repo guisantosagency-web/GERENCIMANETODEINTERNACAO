@@ -1,9 +1,10 @@
 "use client"
 import { useState, useEffect, useMemo } from "react"
+import { maskCPF, maskCNS, soDigitos } from "@/lib/mascaras"
 import { createBrowserClient } from "@supabase/ssr"
 import {
   Users, Search, Edit3, Trash2, RefreshCw, Loader2,
-  UserCircle, Globe, User, Save, X, ChevronLeft, ChevronRight
+  UserCircle, Globe, User, Save, X, ChevronLeft, ChevronRight, MapPinOff, IdCard, CreditCard, ArrowDownAZ, Clock3, AlertTriangle
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -16,6 +17,8 @@ import { cn } from "@/lib/utils"
 import { avisar, confirmar } from "@/lib/feedback"
 
 const POR_PAGINA = 25
+type Filtro = "todos" | "sem_municipio" | "sem_cpf" | "sem_sus"
+const VAZIO = (campo: string) => `${campo}.is.null,${campo}.eq.`
 
 export default function PacientesTab() {
   const [patients, setPatients] = useState<any[]>([])
@@ -26,6 +29,9 @@ export default function PacientesTab() {
   const [termo, setTermo] = useState("")        // busca já "assentada": uma requisição por pausa, não por tecla
   const [pagina, setPagina] = useState(0)
   const [recarga, setRecarga] = useState(0)
+  const [filtro, setFiltro] = useState<Filtro>("todos")
+  const [ordem, setOrdem] = useState<"az" | "recentes">("az")
+  const [contagens, setContagens] = useState({ total: 0, semMun: 0, semCpf: 0, semSus: 0 })
   const [isEditing, setIsEditing] = useState(false)
   const [selectedPatient, setSelectedPatient] = useState<any>(null)
   const [isSaving, setIsSaving] = useState(false)
@@ -34,7 +40,20 @@ export default function PacientesTab() {
   const supabase = useMemo(() => createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!), [])
 
   useEffect(() => { const t = setTimeout(() => setTermo(searchTerm), 400); return () => clearTimeout(t) }, [searchTerm])
-  useEffect(() => { setPagina(0) }, [termo])
+  useEffect(() => { setPagina(0) }, [termo, filtro, ordem])
+
+  // Qualidade do cadastro: quantos pacientes estão sem município, CPF ou cartão SUS
+  useEffect(() => {
+    let vivo = true
+    ;(async () => {
+      const cont = (f?: (q: any) => any) => { const q = supabase.from("master_patients").select("id", { count: "exact", head: true }); return (f ? f(q) : q).then((r: any) => r.count ?? 0) }
+      const [total, semMun, semCpf, semSus] = await Promise.all([
+        cont(), cont(q => q.or(VAZIO("municipio"))), cont(q => q.or(VAZIO("cpf"))), cont(q => q.or(VAZIO("sus"))),
+      ])
+      if (vivo) setContagens({ total, semMun, semCpf, semSus })
+    })()
+    return () => { vivo = false }
+  }, [recarga, supabase])
 
   // Só a página atual vem do banco (busca, contagem e ordem feitas no servidor)
   useEffect(() => {
@@ -42,7 +61,11 @@ export default function PacientesTab() {
     const carregar = async () => {
       setIsLoading(true)
       try {
-        let query = supabase.from("master_patients").select("*", { count: "exact" }).order("full_name")
+        let query = supabase.from("master_patients").select("*", { count: "exact" })
+        query = ordem === "recentes" ? query.order("ultima_atualizacao_em", { ascending: false, nullsFirst: false }).order("full_name") : query.order("full_name")
+        if (filtro === "sem_municipio") query = query.or(VAZIO("municipio"))
+        if (filtro === "sem_cpf") query = query.or(VAZIO("cpf"))
+        if (filtro === "sem_sus") query = query.or(VAZIO("sus"))
         const s = termo.trim().replace(/[,()%*\\]/g, " ").replace(/\s+/g, " ")
         if (s) {
           const filtros = [`full_name.ilike.%${s}%`, `cpf.ilike.%${s}%`, `sus.ilike.%${s}%`]
@@ -81,7 +104,7 @@ export default function PacientesTab() {
     }
     carregar()
     return () => { vivo = false }
-  }, [termo, pagina, recarga, supabase])
+  }, [termo, pagina, recarga, filtro, ordem, supabase])
 
   const sisregMap = useMemo(() => {
     const map: Record<string, boolean> = {}
@@ -174,33 +197,56 @@ export default function PacientesTab() {
 
   return (
     <div className="space-y-5 animate-in fade-in duration-500 pb-24">
-      {/* BARRA */}
-      <div className="bg-white rounded-2xl p-4 md:p-5 shadow-sm border border-slate-100 flex flex-col lg:flex-row lg:items-center gap-3">
-        <div className="flex items-center gap-3 lg:pr-4 lg:border-r lg:border-slate-100 shrink-0">
-          <div className="h-11 w-11 rounded-xl bg-teal-50 text-teal-600 border border-teal-100 grid place-items-center"><Users className="h-5 w-5" /></div>
-          <div>
-            <h2 className="text-base font-bold text-slate-800 leading-tight">Base de pacientes</h2>
-            <p className="text-[11px] text-slate-400 font-medium">
-              <b className="text-slate-600 tabular-nums">{totalCount.toLocaleString("pt-BR")}</b> {totalCount === 1 ? "paciente" : "pacientes"}{termo && " na busca"}
-            </p>
-          </div>
-        </div>
+      {/* RESUMO */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+        {[
+          { r: "Pacientes cadastrados", v: contagens.total, icon: Users, cor: "bg-teal-50 text-teal-600 border-teal-100", f: "todos" as Filtro },
+          { r: "Sem município", v: contagens.semMun, icon: MapPinOff, cor: "bg-orange-50 text-orange-600 border-orange-100", f: "sem_municipio" as Filtro },
+          { r: "Sem CPF", v: contagens.semCpf, icon: IdCard, cor: "bg-indigo-50 text-indigo-600 border-indigo-100", f: "sem_cpf" as Filtro },
+          { r: "Sem cartão SUS", v: contagens.semSus, icon: CreditCard, cor: "bg-rose-50 text-rose-600 border-rose-100", f: "sem_sus" as Filtro },
+        ].map(k => (
+          <button key={k.r} onClick={() => setFiltro(filtro === k.f && k.f !== "todos" ? "todos" : k.f)}
+            className={cn("text-left bg-white rounded-2xl p-4 border shadow-sm flex items-center gap-3 transition-all hover:-translate-y-0.5 hover:shadow-md", filtro === k.f ? "border-teal-400 ring-4 ring-teal-100" : "border-slate-200/70")}>
+            <span className={cn("h-11 w-11 rounded-xl border grid place-items-center shrink-0", k.cor)}><k.icon className="h-5 w-5" /></span>
+            <span>
+              <b className="block text-2xl font-bold text-slate-800 tabular-nums leading-none">{k.v.toLocaleString("pt-BR")}</b>
+              <span className="block text-xs font-semibold text-slate-500 mt-1">{k.r}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+
+      {/* BUSCA E ORDEM */}
+      <div className="bg-white rounded-2xl p-3 md:p-4 shadow-sm border border-slate-100 flex flex-col lg:flex-row lg:items-center gap-3">
         <div className="relative flex-1 min-w-[240px]">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+          <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <Input
             placeholder="Buscar por nome, CPF ou cartão SUS"
             value={searchTerm}
             onChange={e => setSearchTerm(e.target.value)}
-            className="h-11 pl-10 pr-9 bg-white border-slate-200 rounded-xl text-xs font-semibold text-slate-700 shadow-sm focus:border-teal-400"
+            className="h-12 pl-11 pr-10 bg-slate-50 border-slate-200 rounded-xl text-sm font-semibold text-slate-700 focus:bg-white focus:border-teal-400 focus-visible:ring-4 focus-visible:ring-teal-100"
           />
           {searchTerm && (
-            <button onClick={() => setSearchTerm("")} aria-label="Limpar busca" className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"><X className="h-4 w-4" /></button>
+            <button onClick={() => setSearchTerm("")} aria-label="Limpar busca" className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"><X className="h-4 w-4" /></button>
           )}
         </div>
-        <Button onClick={() => setRecarga(n => n + 1)} disabled={isLoading} className="h-11 px-5 rounded-xl bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-500 hover:text-white font-bold text-xs gap-2 shadow-none">
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl shrink-0">
+          {([["az", "A–Z", ArrowDownAZ], ["recentes", "Atualizados", Clock3]] as const).map(([id, rot, Ic]) => (
+            <button key={id} onClick={() => setOrdem(id)} className={cn("h-10 px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-all", ordem === id ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
+              <Ic className="h-4 w-4" /> {rot}
+            </button>
+          ))}
+        </div>
+        <Button onClick={() => setRecarga(n => n + 1)} disabled={isLoading} className="h-12 px-5 rounded-xl bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-500 hover:text-white font-bold text-xs gap-2 shadow-none shrink-0">
           <RefreshCw className={cn("h-4 w-4", isLoading && "animate-spin")} /> Atualizar
         </Button>
       </div>
+      {(filtro !== "todos" || termo) && (
+        <p className="text-xs font-semibold text-slate-500 px-1">
+          <b className="text-slate-800 tabular-nums">{totalCount.toLocaleString("pt-BR")}</b> {totalCount === 1 ? "resultado" : "resultados"}
+          {filtro !== "todos" && <> · filtro: <b className="text-teal-700">{filtro === "sem_municipio" ? "sem município" : filtro === "sem_cpf" ? "sem CPF" : "sem cartão SUS"}</b> <button onClick={() => setFiltro("todos")} className="ml-1 underline text-slate-400 hover:text-slate-700">limpar</button></>}
+        </p>
+      )}
 
       {/* LISTA */}
       {isLoading && patients.length === 0 ? (
@@ -245,9 +291,9 @@ export default function PacientesTab() {
                           ? <><p className="text-xs font-bold text-slate-700 tabular-nums">{format(parseISO(p.data_nascimento.slice(0, 10)), 'dd/MM/yyyy')}</p>{anos !== null && <p className="text-[11px] text-slate-400 font-semibold">{anos} anos</p>}</>
                           : <span className="text-slate-300">—</span>}
                       </td>
-                      <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 uppercase whitespace-nowrap">{p.municipio ? `${p.municipio} · ${p.estado || "MA"}` : <span className="text-slate-300">—</span>}</td>
-                      <td className="py-3.5 px-4 font-mono text-xs font-semibold text-slate-600 whitespace-nowrap">{p.cpf || <span className="text-slate-300">—</span>}</td>
-                      <td className="py-3.5 px-4 font-mono text-xs font-semibold text-slate-600 whitespace-nowrap">{p.sus || <span className="text-slate-300">—</span>}</td>
+                      <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 uppercase whitespace-nowrap">{p.municipio ? `${p.municipio} · ${p.estado || "MA"}` : <span className="inline-flex items-center gap-1 text-amber-500 text-[10px] font-bold"><AlertTriangle className="h-3 w-3" />sem município</span>}</td>
+                      <td className="py-3.5 px-4 font-mono text-xs font-semibold text-slate-600 whitespace-nowrap">{p.cpf ? maskCPF(p.cpf) : <span className="inline-flex items-center gap-1 text-amber-500 font-sans text-[10px] font-bold"><AlertTriangle className="h-3 w-3" />sem CPF</span>}</td>
+                      <td className="py-3.5 px-4 font-mono text-xs font-semibold text-slate-600 whitespace-nowrap">{p.sus ? maskCNS(p.sus) : <span className="inline-flex items-center gap-1 text-amber-500 font-sans text-[10px] font-bold"><AlertTriangle className="h-3 w-3" />sem SUS</span>}</td>
                       <td className="py-3.5 px-4">
                         <span className={cn("inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-bold", isSisreg ? "bg-teal-50 text-teal-700 border-teal-200" : "bg-slate-50 text-slate-500 border-slate-200")}>
                           {isSisreg ? <Globe className="h-3 w-3" /> : <User className="h-3 w-3" />}{isSisreg ? "SISREG" : "Local"}
@@ -317,7 +363,8 @@ export default function PacientesTab() {
                 <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">CPF</Label>
                 <Input
                   value={selectedPatient?.cpf || ""}
-                  onChange={e => setSelectedPatient({ ...selectedPatient, cpf: e.target.value })}
+                  inputMode="numeric"
+                  onChange={e => setSelectedPatient({ ...selectedPatient, cpf: maskCPF(e.target.value) })}
                   className="h-11 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 text-center focus:border-teal-400 outline-none"
                   placeholder="000.000.000-00"
                 />
@@ -325,8 +372,9 @@ export default function PacientesTab() {
               <div className="space-y-1">
                 <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">Cartão SUS</Label>
                 <Input
-                  value={selectedPatient?.sus || ""}
-                  onChange={e => setSelectedPatient({ ...selectedPatient, sus: e.target.value })}
+                  value={maskCNS(selectedPatient?.sus)}
+                  inputMode="numeric"
+                  onChange={e => setSelectedPatient({ ...selectedPatient, sus: soDigitos(e.target.value).slice(0, 15) })}
                   className="h-11 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 text-center focus:border-teal-400 outline-none"
                   placeholder="000 0000 0000 0000"
                 />

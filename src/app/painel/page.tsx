@@ -28,6 +28,23 @@ const HIGHLIGHT_MS = 12000 // tempo mínimo de destaque quando há outras chamad
 const MOSTRAR_CHAMADA_MS = 10000 // depois de anunciar, quanto tempo a chamada fica na tela antes da imagem
 const POLL_MS = 20000 // verificação de segurança caso o realtime caia
 const IMAGEM_POLL_MS = 60000 // verifica se o admin trocou as imagens
+// Só uma aba por navegador anuncia cada chamada: a primeira a gravar o seu código na frente das outras vence
+async function reivindicarVoz(id: string) {
+  try {
+    const chave = `painel_voz_${id}`
+    const meu = Math.random().toString(36).slice(2)
+    if (localStorage.getItem(chave)) return false
+    localStorage.setItem(chave, meu)
+    await new Promise(r => setTimeout(r, 120))
+    const vencedor = localStorage.getItem(chave) === meu
+    setTimeout(() => { try { localStorage.removeItem(chave) } catch {} }, 5 * 60 * 1000)
+    return vencedor
+  } catch {
+    return true
+  }
+}
+let vozFixa: SpeechSynthesisVoice | null = null // a voz é escolhida UMA vez: trocar de voz entre falas faz o Chrome travar
+let uttAtual: SpeechSynthesisUtterance | null = null // referência fixa: sem ela o navegador pode descartar a fala no meio
 const VEZES_ANUNCIO = 2 // quantas vezes a voz repete cada chamada
 
 const TIPO_LABEL: Record<Chamada["tipo"], string> = {
@@ -250,6 +267,7 @@ export default function PainelPage() {
       console.error(e)
     }
     window.speechSynthesis?.getVoices()
+    window.speechSynthesis?.addEventListener?.("voiceschanged", () => window.speechSynthesis.getVoices())
 
     const verificar = setTimeout(() => {
       if (audioCtx.current && audioCtx.current.state !== "running") setSomBloqueado(true)
@@ -296,16 +314,83 @@ export default function PainelPage() {
     return new Promise<void>(resolve => {
       if (typeof window === "undefined" || !("speechSynthesis" in window)) return resolve()
       const synth = window.speechSynthesis
-      synth.cancel()
-      const u = new SpeechSynthesisUtterance(texto)
-      u.lang = "pt-BR"
-      u.rate = 0.9
-      const voz = synth.getVoices().find(v => v.lang?.toLowerCase().startsWith("pt"))
-      if (voz) u.voice = voz
-      const seguranca = setTimeout(resolve, 15000)
-      u.onend = () => { clearTimeout(seguranca); resolve() }
-      u.onerror = () => { clearTimeout(seguranca); resolve() }
-      synth.speak(u)
+      let acabou = false
+      const terminar = () => {
+        if (acabou) return
+        acabou = true
+        clearTimeout(limite)
+        clearTimeout(naoComecou)
+        resolve()
+      }
+
+      const escolherVoz = () => {
+        if (vozFixa) return vozFixa
+        const vozes = synth.getVoices()
+        if (vozes.length === 0) return undefined
+        const pt = vozes.filter(v => v.lang?.toLowerCase().replace("_", "-").startsWith("pt"))
+        const masculina = (v: SpeechSynthesisVoice) => /daniel|antonio|ant[oô]nio|felipe|jorge|ricardo|male|masculin/i.test(v.name)
+        const feminina = (v: SpeechSynthesisVoice) => /maria|francisca|luciana|fernanda|vit[oó]ria|thalita|camila|helena|female|feminin/i.test(v.name)
+        const brasil = (v: SpeechSynthesisVoice) => v.lang?.toLowerCase().replace("_", "-") === "pt-br"
+        // Voz masculina instalada no computador (ex.: Microsoft Daniel). As vozes "Google" vêm da
+        // internet e são as que travam; só entram se não houver outra.
+        vozFixa = pt.find(v => masculina(v) && v.localService && brasil(v))
+          || pt.find(v => masculina(v) && v.localService)
+          || pt.find(v => masculina(v) && !/google/i.test(v.name))
+          || pt.find(v => masculina(v))
+          || pt.find(v => v.localService && !feminina(v))
+          || pt.find(v => !/google/i.test(v.name) && !feminina(v))
+          || pt[0] || null
+        return vozFixa || undefined
+      }
+
+      // O Chrome às vezes engole o speak() logo depois do cancel() e nunca dispara onend.
+      // Por isso: espera curta depois do cancel, guarda o utterance (evita coleta de lixo),
+      // e se a voz não começar em 2,5s, tenta de novo uma vez.
+      const tocar = (tentativa: number) => {
+        if (acabou) return
+        const u = new SpeechSynthesisUtterance(texto)
+        uttAtual = u
+        u.lang = "pt-BR"
+        u.rate = 0.9
+        const voz = escolherVoz()
+        if (voz) u.voice = voz
+        u.onstart = () => {
+          clearTimeout(naoComecou)
+          // Já está falando: só desiste se passar MUITO do tempo esperado. Antes o limite cortava a fala
+          // no meio quando a voz demorava a iniciar, e ela recomeçava ("Guilherme, Guilherme...").
+          clearTimeout(limite)
+          limite = setTimeout(() => { if (synth.speaking || synth.pending) synth.cancel(); terminar() }, texto.length * 250 + 10000)
+        }
+        u.onend = terminar
+        u.onerror = terminar
+        // Só tenta de novo se NADA estiver falando nem na fila. Cancelar uma fala que já começou
+        // é o que fazia a voz repetir o começo ("Guilherme, Guilherme, Guilherme Santos...").
+        naoComecou = setTimeout(() => {
+          if (acabou) return
+          if (synth.speaking || synth.pending) return
+          if (tentativa < 2) tocar(tentativa + 1)
+          else terminar()
+        }, 3500)
+        synth.speak(u)
+      }
+
+      // Tempo máximo proporcional ao texto (nunca trava a fila por 15s)
+      // Antes de a voz começar, a Windows pode levar vários segundos para carregá-la: espera até 20 s
+      let limite = setTimeout(() => { if (synth.speaking || synth.pending) synth.cancel(); terminar() }, 20000)
+      let naoComecou: ReturnType<typeof setTimeout> = setTimeout(() => {}, 0)
+
+      // Só cancela se houver algo preso; cancelar com a voz parada corta/repete o início da frase
+      if (synth.speaking || synth.pending) synth.cancel()
+      // Na primeira fala a lista de vozes pode ainda estar vazia: espera carregar (até 1,5 s),
+      // senão a 1ª repetição sai com a voz padrão e a 2ª com outra — e é aí que trava.
+      const iniciar = () => setTimeout(() => tocar(1), 50)
+      if (vozFixa || synth.getVoices().length > 0) iniciar()
+      else {
+        let feito = false
+        const go = () => { if (feito) return; feito = true; synth.removeEventListener?.("voiceschanged", go); iniciar() }
+        synth.addEventListener?.("voiceschanged", go)
+        setTimeout(go, 1500)
+      }
     })
   }, [])
 
@@ -352,10 +437,14 @@ export default function PainelPage() {
         setFlash(f => f + 1)
 
         const inicio = Date.now()
-        await tocarAviso()
-        for (let i = 0; i < VEZES_ANUNCIO; i++) {
-          if (i > 0) await esperar(600)
-          await falar(textoFalado(c))
+        // Se o painel estiver aberto em mais de uma aba/janela deste navegador, só UMA fala
+        // (senão cada aba repete a chamada, com vozes e tempos diferentes).
+        if (await reivindicarVoz(c.id)) {
+          await tocarAviso()
+          for (let i = 0; i < VEZES_ANUNCIO; i++) {
+            if (i > 0) await esperar(600)
+            await falar(textoFalado(c))
+          }
         }
         // Só segura o destaque se houver mais chamadas esperando
         if (fila.current.length > 0) {

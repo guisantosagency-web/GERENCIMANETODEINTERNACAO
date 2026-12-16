@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useMemo, useEffect } from "react"
+import { ehPacienteTeste } from "@/lib/paciente-teste"
 import dynamic from "next/dynamic"
 import { useAuth } from "@/lib/auth-context"
 import { StatCard } from "@/components/stat-card"
@@ -55,6 +56,7 @@ export default function InternacoesDashboard() {
 
     const filteredPatients = useMemo(() => {
         return patients.filter((p) => {
+            if (ehPacienteTeste(p.paciente, p.cpf)) return false
             if (selectedCity && p.cidadeOrigem !== selectedCity) return false
             if (selectedDestination && p.destino !== selectedDestination) return false
             if (selectedProcedencia && p.procedencia !== selectedProcedencia) return false

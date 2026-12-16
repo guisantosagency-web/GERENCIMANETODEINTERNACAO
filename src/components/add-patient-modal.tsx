@@ -1,6 +1,7 @@
 "use client"
 
 import type React from "react"
+import { maskCNS, soDigitos } from "@/lib/mascaras"
 import { useState, useEffect, useMemo } from "react"
 import type { Patient } from "@/lib/data"
 import { useAuth } from "@/lib/auth-context"
@@ -467,8 +468,9 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
                     <Label htmlFor="sus" className="font-bold text-xs">CARTÃO SUS</Label>
                     <Input
                       id="sus"
-                      value={formData.sus}
-                      onChange={(e) => handleChange("sus", e.target.value)}
+                      value={maskCNS(formData.sus)}
+                      inputMode="numeric"
+                      onChange={(e) => handleChange("sus", soDigitos(e.target.value).slice(0, 15))}
                       placeholder="000 0000 0000 0000"
                       className="h-12 rounded-xl border-border/40 font-medium"
                     />

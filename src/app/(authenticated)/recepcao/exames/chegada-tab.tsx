@@ -1,17 +1,20 @@
 "use client"
 
 import { useState, useEffect, useMemo, useRef } from "react"
+import { ehPacienteTeste, semPacienteTeste } from "@/lib/paciente-teste"
+import { maskCNS, soDigitos } from "@/lib/mascaras"
 import { createBrowserClient } from "@supabase/ssr"
 import { 
   Users, Clock, Loader2, 
   Search, ChevronRight, X, 
-  CheckSquare, Plus, Trash2, AlertTriangle, Zap
+  CheckSquare, Plus, Trash2, AlertTriangle, Zap, ChevronLeft, CheckCircle2, ClipboardList
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
-import { format, parseISO, differenceInYears } from "date-fns"
+import { format, parseISO, differenceInYears, addDays } from "date-fns"
+import { ptBR } from "date-fns/locale"
 import { searchMasterPatients, upsertMasterPatient } from "@/lib/patient-search"
 import { useAuth } from "@/lib/auth-context"
 
@@ -31,6 +34,8 @@ export default function ChegadaTab() {
   const [dynamicTypes, setDynamicTypes] = useState<Record<string, string[]>>({})
   const [searchTerm, setSearchTerm] = useState("")
   const [selectedDate, setSelectedDate] = useState(format(new Date(), 'yyyy-MM-dd'))
+  const [chegaram, setChegaram] = useState(0)          // pacientes do dia que já passaram pela recepção
+  const [filtroProc, setFiltroProc] = useState<string | null>(null)
 
   // Encaixe state
   const [showEncaixe, setShowEncaixe] = useState(false)
@@ -119,6 +124,13 @@ export default function ChegadaTab() {
       }, [])
 
       setAppointments(grouped)
+
+      const { data: jaChegaram } = await supabase
+        .from("exam_appointments")
+        .select("patient_name, cpf")
+        .eq("exam_date", selectedDate)
+        .in("status", ["presente", "realizando", "finalizado"])
+      setChegaram(new Set(semPacienteTeste(jaChegaram || []).map((r: any) => r.patient_name)).size)
     } finally {
       setLoading(false)
     }
@@ -256,6 +268,7 @@ export default function ChegadaTab() {
           .eq("exam_date", selectedDate)
           .eq("procedure_name", procedureName)
           .neq("status", "cancelado")
+          .eq("is_encaixe", false).or("exam_type.is.null,exam_type.neq.SISREG")
         
         const used = count || 0
         const available = data.total_slots - used
@@ -338,7 +351,11 @@ export default function ChegadaTab() {
         receptionist_name: userName
       }))
 
-      const { error } = await supabase.from("exam_appointments").insert(inserts)
+      let { error } = await supabase.from("exam_appointments").insert(inserts)
+      // Banco sem a coluna is_encaixe (script 018 ainda não rodado): grava mesmo assim, sem a marca
+      if (error && (error.code === "PGRST204" || /is_encaixe/.test(error.message))) {
+        ;({ error } = await supabase.from("exam_appointments").insert(inserts.map(({ is_encaixe, ...resto }) => resto)))
+      }
       if (error) throw error
 
       await upsertMasterPatient({
@@ -363,14 +380,26 @@ export default function ChegadaTab() {
   }
 
   const filteredAppointments = useMemo(() => {
-    if (!searchTerm) return appointments
     const s = searchTerm.toLowerCase()
     return appointments.filter(a =>
-      a.patient_name.toLowerCase().includes(s) ||
-      (a.cpf && a.cpf.includes(searchTerm)) ||
-      (a.sus && a.sus.includes(searchTerm))
+      (!filtroProc || (a.raw_appointments || []).some((r: any) => r.procedure_name === filtroProc)) &&
+      (!searchTerm ||
+        a.patient_name.toLowerCase().includes(s) ||
+        (a.cpf && a.cpf.includes(searchTerm)) ||
+        (a.sus && a.sus.includes(searchTerm)))
     )
-  }, [appointments, searchTerm])
+  }, [appointments, searchTerm, filtroProc])
+
+  // Exames do dia, para filtrar a lista por procedimento (conta pacientes)
+  const procsDoDia = useMemo(() => {
+    const m = new Map<string, number>()
+    appointments.forEach(a => {
+      new Set((a.raw_appointments || []).map((r: any) => r.procedure_name)).forEach((n: any) => m.set(n, (m.get(n) || 0) + 1))
+    })
+    return [...m.entries()].sort((a, b) => b[1] - a[1])
+  }, [appointments])
+
+  const irDia = (n: number) => setSelectedDate(format(addDays(parseISO(selectedDate), n), 'yyyy-MM-dd'))
 
   // Agrupa por horário do exame: "08:00" → pacientes
   const porHorario = useMemo(() => {
@@ -388,58 +417,88 @@ export default function ChegadaTab() {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
-      {/* HEADER CONTROLS */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-100 shadow-sm">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-teal-50 text-teal-600 rounded-xl border border-teal-100">
-              <Users className="h-6 w-6" />
-            </div>
+      {/* RESUMO DO DIA */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {[
+          { r: "Aguardando chegada", n: appointments.filter(a => !ehPacienteTeste(a.patient_name, a.cpf)).length, d: "ainda não passaram pela recepção", icon: Clock, cor: "bg-amber-50 text-amber-600 border-amber-100" },
+          { r: "Já chegaram", n: chegaram, d: "recepção concluída", icon: CheckCircle2, cor: "bg-emerald-50 text-emerald-600 border-emerald-100" },
+          { r: "Total do dia", n: appointments.filter(a => !ehPacienteTeste(a.patient_name, a.cpf)).length + chegaram, d: "pacientes agendados", icon: ClipboardList, cor: "bg-blue-50 text-blue-600 border-blue-100" },
+        ].map(c => (
+          <div key={c.r} className="bg-white rounded-3xl p-5 border border-slate-200/70 shadow-sm flex items-center gap-4">
+            <span className={cn("h-12 w-12 rounded-2xl border grid place-items-center shrink-0", c.cor)}><c.icon className="h-6 w-6" /></span>
             <div>
-              <h2 className="text-xl font-bold text-slate-800 uppercase tracking-tight">Pacientes Agendados</h2>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-0.5">Recepção / Chegada</p>
+              <p className="text-3xl font-bold text-slate-800 tabular-nums leading-none">{c.n}</p>
+              <p className="text-sm font-semibold text-slate-600 mt-1">{c.r}</p>
+              <p className="text-xs text-slate-400">{c.d}</p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2 flex flex-col min-w-[140px]">
-              <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider">Data</span>
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={e => setSelectedDate(e.target.value)}
-                className="bg-transparent border-none outline-none text-xs font-bold text-slate-700 p-0 mt-0.5"
-              />
+        ))}
+      </div>
+
+      {/* BARRA */}
+      <div className="bg-white rounded-2xl p-4 md:p-5 border border-slate-100 shadow-sm space-y-4">
+        <div className="flex flex-col xl:flex-row xl:items-center gap-3">
+          <div className="flex items-center gap-3 xl:pr-4 xl:border-r xl:border-slate-100 shrink-0">
+            <div className="h-11 w-11 rounded-xl bg-teal-50 text-teal-600 border border-teal-100 grid place-items-center"><Users className="h-5 w-5" /></div>
+            <div>
+              <h2 className="text-base font-bold text-slate-800 leading-tight">Recepção / Chegada</h2>
+              <p className="text-[11px] text-slate-400 font-medium capitalize">{format(parseISO(selectedDate), "EEEE, dd 'de' MMMM", { locale: ptBR })}</p>
             </div>
-            <div className="relative flex-1 min-w-[200px]">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+          </div>
+          <div className="flex flex-wrap items-center gap-3 flex-1">
+            <div className="flex items-center gap-1.5">
+              <button type="button" onClick={() => irDia(-1)} aria-label="Dia anterior" className="h-11 w-10 grid place-items-center rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-50"><ChevronLeft className="h-4 w-4" /></button>
+              <input type="date" value={selectedDate} onChange={e => e.target.value && setSelectedDate(e.target.value)} className="h-11 bg-white border border-slate-300 rounded-xl px-3 text-xs font-bold text-slate-800 outline-none focus:border-teal-500 focus:ring-4 focus:ring-teal-500/15" />
+              <button type="button" onClick={() => irDia(1)} aria-label="Próximo dia" className="h-11 w-10 grid place-items-center rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-50"><ChevronRight className="h-4 w-4" /></button>
+              <button type="button" onClick={() => setSelectedDate(format(new Date(), 'yyyy-MM-dd'))} className="h-11 px-3 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50">Hoje</button>
+            </div>
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <Input
-                placeholder="Buscar paciente..."
+                placeholder="Buscar por nome, CPF ou cartão SUS"
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
-                className="h-10 pl-10 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:border-teal-400 outline-none shadow-sm"
+                className="h-11 pl-10 pr-9 !bg-white border-slate-300 rounded-xl text-sm font-semibold text-slate-800 shadow-sm focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15"
               />
-            </div>
-            <div className="h-10 px-5 bg-teal-50 border border-teal-100 rounded-xl flex items-center gap-2 shrink-0">
-              <span className="text-[10px] font-bold text-teal-600 uppercase tracking-wider">Saldo:</span>
-              <span className="text-sm font-bold text-teal-700">{filteredAppointments.length}</span>
+              {searchTerm && <button type="button" onClick={() => setSearchTerm("")} aria-label="Limpar busca" className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"><X className="h-4 w-4" /></button>}
             </div>
             <Button
               onClick={() => setShowEncaixe(true)}
-              className="h-10 px-5 bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-bold uppercase text-[10px] tracking-wider gap-2 shadow-sm"
+              className="h-11 px-5 bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-bold text-xs gap-2 shadow-sm"
             >
               <Plus className="h-4 w-4" />
               Encaixe
             </Button>
           </div>
         </div>
+
+        {procsDoDia.length > 1 && (
+          <div className="flex flex-wrap gap-2">
+            <button onClick={() => setFiltroProc(null)} aria-pressed={!filtroProc}
+              className={cn("h-9 pl-3.5 pr-2.5 rounded-xl text-xs font-bold border inline-flex items-center gap-2.5 transition-all", !filtroProc ? "bg-slate-800 border-slate-800 text-white shadow-sm" : "bg-white border-slate-200 text-slate-600 hover:border-slate-300")}>
+              Todos os exames
+              <span className={cn("min-w-5 h-5 px-1.5 rounded-lg grid place-items-center text-[10px] tabular-nums", !filtroProc ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600")}>{appointments.length}</span>
+            </button>
+            {procsDoDia.map(([nome, n]) => {
+              const ativo = filtroProc === nome
+              return (
+                <button key={nome} onClick={() => setFiltroProc(ativo ? null : nome)} aria-pressed={ativo}
+                  className={cn("h-9 pl-3.5 pr-2.5 rounded-xl text-xs font-bold border inline-flex items-center gap-2.5 transition-all uppercase", ativo ? "bg-slate-800 border-slate-800 text-white shadow-sm" : "bg-white border-slate-200 text-slate-600 hover:border-slate-300")}>
+                  {nome}
+                  <span className={cn("min-w-5 h-5 px-1.5 rounded-lg grid place-items-center text-[10px] tabular-nums", ativo ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600")}>{n}</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
       </div>
 
       {/* PATIENT LIST */}
       {filteredAppointments.length === 0 ? (
         <div className="bg-white rounded-2xl py-24 text-center border border-slate-100 shadow-sm">
-          <div className="flex flex-col items-center gap-4 opacity-40">
-            <div className="p-6 bg-slate-50 rounded-2xl border border-slate-200"><Clock className="h-10 w-10 text-slate-400" /></div>
-            <p className="text-xs font-bold uppercase tracking-widest text-slate-500">Nenhum agendamento para esta data</p>
+          <div className="flex flex-col items-center gap-4">
+            <div className="p-6 bg-slate-50 rounded-2xl border border-slate-200"><Clock className="h-10 w-10 text-slate-300" /></div>
+            <p className="text-sm font-bold text-slate-600">{appointments.length > 0 ? "Nenhum paciente neste filtro" : chegaram > 0 ? "Todos os pacientes do dia já chegaram" : "Nenhum agendamento para esta data"}</p>
           </div>
         </div>
       ) : (
@@ -581,8 +640,9 @@ export default function ChegadaTab() {
                 <div className="space-y-1">
                   <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">CNS / SUS <span className="text-slate-300">(opcional)</span></Label>
                   <Input
-                    value={formData.sus}
-                    onChange={e => setFormData((p: any) => ({ ...p, sus: e.target.value }))}
+                    value={maskCNS(formData.sus)}
+                    inputMode="numeric"
+                    onChange={e => setFormData((p: any) => ({ ...p, sus: soDigitos(e.target.value).slice(0, 15) }))}
                     placeholder="000 0000 0000 0000"
                     className="h-11 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 text-center focus:border-teal-400 outline-none"
                   />
@@ -693,7 +753,7 @@ export default function ChegadaTab() {
                 </div>
                 <div className="space-y-1">
                   <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">CNS / SUS <span className="text-slate-300">(opcional)</span></Label>
-                  <Input value={encaixeForm.sus} onChange={e => setEncaixeForm(p => ({ ...p, sus: e.target.value }))} className="h-11 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 text-center focus:border-orange-400 outline-none" placeholder="000 0000 0000 0000" />
+                  <Input value={maskCNS(encaixeForm.sus)} inputMode="numeric" onChange={e => setEncaixeForm(p => ({ ...p, sus: soDigitos(e.target.value).slice(0, 15) }))} className="h-11 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 text-center focus:border-orange-400 outline-none" placeholder="000 0000 0000 0000" />
                 </div>
               </div>
 

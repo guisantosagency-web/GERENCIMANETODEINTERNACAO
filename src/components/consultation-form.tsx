@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useMemo, useEffect } from "react"
+import { maskCPF, maskCNS, maskTel, soDigitos } from "@/lib/mascaras"
 import { createPortal } from "react-dom"
 import { acharVaga, doModulo, type ModuloConsulta } from "@/lib/modulo-consulta"
 import { useAuth } from "@/lib/auth-context"
@@ -257,7 +258,8 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
                                 placeholder="000.000.000-00"
                                 className="rounded-2xl h-12 bg-accent/20 border-border/40 focus:ring-primary/20"
                                 value={formData.cpf}
-                                onChange={(e) => setFormData({ ...formData, cpf: e.target.value })}
+                                inputMode="numeric"
+                                onChange={(e) => setFormData({ ...formData, cpf: maskCPF(e.target.value) })}
                             />
                         </div>
 
@@ -266,8 +268,9 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
                             <Input
                                 placeholder="000 0000 0000 0000"
                                 className="rounded-2xl h-12 bg-accent/20 border-border/40 focus:ring-primary/20"
-                                value={formData.sus_card}
-                                onChange={(e) => setFormData({ ...formData, sus_card: e.target.value })}
+                                value={maskCNS(formData.sus_card)}
+                                inputMode="numeric"
+                                onChange={(e) => setFormData({ ...formData, sus_card: soDigitos(e.target.value).slice(0, 15) })}
                             />
                         </div>
 
@@ -280,7 +283,8 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
                                 placeholder="(99) 99999-9999"
                                 className="rounded-2xl h-12 bg-accent/20 border-border/40 focus:ring-primary/20"
                                 value={formData.phone}
-                                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                                inputMode="numeric"
+                                onChange={(e) => setFormData({ ...formData, phone: maskTel(e.target.value) })}
                             />
                         </div>
                     </div>

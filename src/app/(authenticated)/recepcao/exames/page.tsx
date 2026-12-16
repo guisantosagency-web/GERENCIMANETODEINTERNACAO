@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo } from "react"
 import { CalendarDays, List, Play, CheckCircle2, ChevronRight, BarChart2, Globe } from "lucide-react"
-import ExamesDashboardTab from "./dashboard-tab"
 import VagasTab from "./vagas-tab"
 import AgendamentoTab from "./agendamento-tab"
 import ChegadaTab from "./chegada-tab"
@@ -19,7 +18,6 @@ export default function ExamesHubPage() {
   const { activeTab, setActiveTab, setModuleName } = useTabContext()
 
   const tabs = useMemo(() => [
-    { id: "dashboard", label: "Dashboard", icon: BarChart2, adminOnly: false },
     { id: "pacientes", label: "Pacientes", icon: List, adminOnly: false },
     { id: "vagas", label: "Config. Vagas", icon: CheckCircle2, adminOnly: false },
     { id: "sisreg", label: "Pacientes SISREG", icon: Globe, adminOnly: false },
@@ -34,7 +32,7 @@ export default function ExamesHubPage() {
   useEffect(() => {
     setModuleName("Gestão de Exames")
     if (!activeTab || !visibleTabs.find(t => t.id === activeTab)) {
-      setActiveTab("dashboard")
+      setActiveTab(visibleTabs[0].id)
     }
 
     return () => {
@@ -68,7 +66,6 @@ export default function ExamesHubPage() {
       </nav>
 
       <div>
-        {activeTab === "dashboard" && <ExamesDashboardTab />}
         {activeTab === "pacientes" && <PacientesTab />}
         {activeTab === "vagas" && <VagasTab />}
         {activeTab === "sisreg" && <SisregTab />}

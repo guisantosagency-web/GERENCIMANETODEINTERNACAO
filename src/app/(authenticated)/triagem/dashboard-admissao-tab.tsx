@@ -1,7 +1,10 @@
 "use client"
 
 import { useState, useEffect } from "react"
+import { format } from "date-fns"
 import { createBrowserClient } from "@supabase/ssr"
+import { ehPacienteTeste } from "@/lib/paciente-teste"
+import { dentroDoPeriodo, type Periodo } from "@/lib/periodo"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip, BarChart, Bar, XAxis, YAxis } from "recharts"
 import { Users, Activity, FileHeart, Stethoscope, Droplet, ThermometerSun, BrainCircuit } from "lucide-react"
@@ -10,8 +13,8 @@ function getSupabase() {
   return createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
 }
 
-export default function DashboardAdmissaoTab() {
-  const [data, setData] = useState<any[]>([])
+export default function DashboardAdmissaoTab({ periodoGlobal }: { periodoGlobal?: Periodo } = {}) {
+  const [dataTodos, setData] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -19,12 +22,14 @@ export default function DashboardAdmissaoTab() {
       const supabase = getSupabase()
       const { data: admissions, error } = await supabase.from('nursing_admissions').select('*').order('created_at', { ascending: false })
       if (!error && admissions) {
-        setData(admissions)
+        setData(admissions.filter((a: any) => !ehPacienteTeste(a.patient_name, a.cpf)))
       }
       setLoading(false)
     }
     fetchData()
   }, [])
+
+  const data = periodoGlobal ? dataTodos.filter(d => d.created_at && dentroDoPeriodo(format(new Date(d.created_at), "yyyy-MM-dd"), periodoGlobal)) : dataTodos
 
   // Calc Indicators
   const totalAdmissoes = data.length

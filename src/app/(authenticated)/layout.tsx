@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils"
 import { consultorioDoUsuario } from "@/lib/consultorio"
 
 const adminRoutes = ["/dashboard", "/internacoes", "/admin", "/triagem", "/recepcao", "/portal", "/pacientes", "/resultados"]
-const userRoutes = ["/internacoes", "/triagem", "/recepcao", "/portal", "/resultados"]
+const userRoutes = ["/dashboard", "/internacoes", "/triagem", "/recepcao", "/portal", "/resultados"]
 
 function AuthenticatedLayoutContent({ children }: { children: React.ReactNode }) {
   const { user, isLoading } = useAuth()
@@ -42,9 +42,9 @@ function AuthenticatedLayoutContent({ children }: { children: React.ReactNode })
 
       if (!hasAccess) {
         if (user.role === "admin") {
-          router.push("/portal")
+          router.push("/dashboard")
         } else if (user.allowedModules && user.allowedModules.length > 0) {
-          router.push("/portal")
+          router.push("/dashboard")
         } else {
           router.push("/internacoes")
         }

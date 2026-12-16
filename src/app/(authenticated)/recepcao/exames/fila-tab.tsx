@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { format, parseISO, differenceInYears, differenceInMinutes } from "date-fns"
 import { cn } from "@/lib/utils"
+import { ehPacienteTeste } from "@/lib/paciente-teste"
 import { useAuth } from "@/lib/auth-context"
 
 import { avisar, confirmar } from "@/lib/feedback"
@@ -17,6 +18,7 @@ import { avisar, confirmar } from "@/lib/feedback"
 type FilaItem = {
   id: string
   patient_name: string
+  cpf?: string | null
   procedure_name: string
   exam_type: string
   status: string
@@ -28,6 +30,7 @@ type FilaItem = {
 
 type GroupedFilaItem = {
   patient_name: string
+  cpf?: string | null
   arrival_time: string | null
   birth_date: string | null
   priority: string
@@ -108,6 +111,7 @@ export default function FilaTab() {
         if (!processedCategoryGroups[cat][patientKey]) {
           processedCategoryGroups[cat][patientKey] = {
             patient_name: item.patient_name,
+            cpf: item.cpf,
             arrival_time: item.arrival_time,
             birth_date: item.birth_date,
             priority: item.priority,
@@ -338,7 +342,7 @@ export default function FilaTab() {
           {Object.keys(appointments).sort().map(category => {
             const lista = appointments[category].filter(g => filtro === "todos" || g.status === filtro)
             if (lista.length === 0) return null
-            const naFila = appointments[category].filter(g => g.status === "presente").length
+            const naFila = appointments[category].filter(g => g.status === "presente" && !ehPacienteTeste(g.patient_name, g.cpf)).length
             return (
             <section key={category} className="space-y-3">
               {/* Categoria */}
@@ -350,7 +354,7 @@ export default function FilaTab() {
                 <h3 className="text-base font-bold text-purple-700 tracking-[0.18em] uppercase">{category}</h3>
                 <div className="h-px flex-1 bg-gradient-to-r from-purple-100 to-transparent" />
                 <span className="text-xs font-semibold text-slate-500 tabular-nums">
-                  {lista.length} {lista.length === 1 ? "paciente" : "pacientes"}{naFila > 0 && <> · <b className="text-orange-600">{naFila} aguardando</b></>}
+                  {lista.filter(g => !ehPacienteTeste(g.patient_name, g.cpf)).length} {lista.filter(g => !ehPacienteTeste(g.patient_name, g.cpf)).length === 1 ? "paciente" : "pacientes"}{naFila > 0 && <> · <b className="text-orange-600">{naFila} aguardando</b></>}
                 </span>
               </div>
 

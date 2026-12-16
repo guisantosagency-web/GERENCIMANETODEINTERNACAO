@@ -2,16 +2,18 @@
 
 import { useState, useMemo, useEffect } from "react"
 import { createBrowserClient } from "@supabase/ssr"
-import { Search, Calendar, User, Activity, FileText, Download, Filter, Loader2, Clock, Trash2, Check, ChevronDown } from "lucide-react"
+import { Search, Calendar, Activity, Download, Loader2, Clock, Trash2, Check, ChevronDown, ClipboardList, Users, CheckCircle2, UserX } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { format, parseISO, startOfMonth, endOfMonth, startOfWeek, endOfWeek } from "date-fns"
 import { cn } from "@/lib/utils"
 import { ptBR } from "date-fns/locale"
 import { useAuth } from "@/lib/auth-context"
+import { maskCPF, maskCNS } from "@/lib/mascaras"
+import { ehPacienteTeste } from "@/lib/paciente-teste"
 
 
 function MultiSelect({ label, options, selected, onChange, icon: Icon }: any) {
@@ -144,6 +146,39 @@ export default function HistoricoTab() {
     baseAppointments.forEach(a => { c[a.status] = (c[a.status] || 0) + 1 })
     return c
   }, [baseAppointments])
+  // Cartões de resumo (o paciente de teste nunca conta como produção)
+  const resumo = useMemo(() => {
+    const reais = filteredAppointments.filter(a => !ehPacienteTeste(a.patient_name, a.cpf))
+    const validos = reais.filter(a => a.status !== "cancelado")
+    const finalizados = validos.filter(a => a.status === "finalizado").length
+    const faltas = validos.filter(a => a.status === "falta").length
+    const decididos = finalizados + faltas
+    return {
+      exames: validos.length,
+      pacientes: new Set(validos.map(a => a.cpf || a.sus || a.patient_name)).size,
+      finalizados,
+      faltas,
+      abs: decididos > 0 ? Math.round((faltas / decididos) * 100) : 0,
+    }
+  }, [filteredAppointments])
+
+  // Histórico completo do paciente aberto (não só o período filtrado)
+  const [historicoPaciente, setHistoricoPaciente] = useState<any[]>([])
+  const [carregandoHist, setCarregandoHist] = useState(false)
+  useEffect(() => {
+    if (!selectedPatient) { setHistoricoPaciente([]); return }
+    let vivo = true
+    ;(async () => {
+      setCarregandoHist(true)
+      const chaves = [selectedPatient.cpf && `cpf.eq.${selectedPatient.cpf}`, selectedPatient.sus && `sus.eq.${selectedPatient.sus}`].filter(Boolean) as string[]
+      let q = supabase.from("exam_appointments").select("*").order("exam_date", { ascending: false }).order("exam_time", { ascending: false })
+      q = chaves.length ? q.or(chaves.join(",")) : q.eq("patient_name", selectedPatient.patient_name)
+      const { data } = await q
+      if (vivo) { setHistoricoPaciente(data || []); setCarregandoHist(false) }
+    })()
+    return () => { vivo = false }
+  }, [selectedPatient, supabase])
+
   const [limite, setLimite] = useState(50)
   useEffect(() => { setLimite(50) }, [searchTerm, selectedProcedures, selectedTypes, selectedStatuses, selectedReceptionist, startDate, endDate])
 
@@ -168,17 +203,32 @@ export default function HistoricoTab() {
     const printWindow = window.open("", "_blank")
     if (!printWindow) return
 
+    const esc = (v: any) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    // Relatório é produção: o paciente de teste não entra
+    const linhas = filteredAppointments.filter(a => !ehPacienteTeste(a.patient_name, a.cpf))
+    const validos = linhas.filter(a => a.status !== "cancelado")
+    const fin = validos.filter(a => a.status === "finalizado").length
+    const fal = validos.filter(a => a.status === "falta").length
+    const abs = fin + fal > 0 ? Math.round((fal / (fin + fal)) * 100) : 0
+    const pacs = new Set(validos.map(a => a.cpf || a.sus || a.patient_name)).size
+    const filtros = [
+      selectedProcedures.length ? `Procedimento: ${selectedProcedures.join(", ")}` : "",
+      selectedTypes.length ? `Exame: ${selectedTypes.join(", ")}` : "",
+      selectedStatuses.length ? `Situação: ${selectedStatuses.map(x => ROTULO[x] || x).join(", ")}` : "",
+      selectedReceptionist ? `Atendente: ${selectedReceptionist}` : "",
+      searchTerm ? `Busca: ${searchTerm}` : "",
+    ].filter(Boolean).join("  •  ")
+    const corSt: Record<string, string> = { agendado: "#0369a1;background:#e0f2fe", presente: "#c2410c;background:#ffedd5", realizando: "#1d4ed8;background:#dbeafe", finalizado: "#047857;background:#d1fae5", falta: "#be123c;background:#ffe4e6", cancelado: "#475569;background:#f1f5f9" }
+
     const logoHtml = `
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 2px solid #000; padding-bottom: 15px;">
-        <div style="display: flex; gap: 20px; height: 60px;">
-          ${logos?.logo_hto ? `<img src="${logos.logo_hto}" style="height: 100%;"/>` : ""}
-          ${logos?.logo_instituto ? `<img src="${logos.logo_instituto}" style="height: 100%;"/>` : ""}
-          ${logos?.logo_maranhao ? `<img src="${logos.logo_maranhao}" style="height: 100%;"/>` : ""}
-          ${logos?.logo_sus ? `<img src="${logos.logo_sus}" style="height: 100%;"/>` : ""}
+      <div class="topo">
+        <div class="logos">
+          ${logos?.logo_hto ? `<img src="${logos.logo_hto}"/>` : ""}
+          ${logos?.logo_instituto ? `<img src="${logos.logo_instituto}"/>` : ""}
+          ${logos?.logo_maranhao ? `<img src="${logos.logo_maranhao}"/>` : ""}
+          ${logos?.logo_sus ? `<img src="${logos.logo_sus}"/>` : ""}
         </div>
-        <div style="text-align: right; font-size: 8pt; font-weight: bold; opacity: 0.6;">
-          EMITIDO EM ${format(new Date(), 'dd/MM/yyyy HH:mm')}
-        </div>
+        <div class="emissao">Emitido em ${format(new Date(), "dd/MM/yyyy 'às' HH:mm")}${user?.name ? `<br/>por ${esc(user.name)}` : ""}</div>
       </div>
     `
 
@@ -186,53 +236,84 @@ export default function HistoricoTab() {
       <!DOCTYPE html>
       <html>
       <head>
+        <meta charset="utf-8" />
         <title>Relatório de Atendimentos - Exames</title>
         <style>
-          @page { size: A4 portrait; margin: 10mm; }
-          body { font-family: sans-serif; color: #000; line-height: 1.4; margin: 0; padding: 0; }
-          h1 { font-size: 14pt; font-weight: 900; text-align: center; text-transform: uppercase; margin-bottom: 5mm; }
-          table { width: 100%; border-collapse: collapse; border: 1px solid #000; margin-bottom: 10mm; font-size: 7.5pt; }
-          th { background-color: #f0f0f0; border: 1px solid #000; padding: 1.5mm; text-transform: uppercase; font-weight: 800; text-align: left; }
-          td { border: 1px solid #000; padding: 1.5mm; text-transform: uppercase; word-break: break-word; }
-          .footer { margin-top: 15mm; border-top: 1px solid #000; padding-top: 5mm; text-align: center; font-size: 8pt; font-weight: bold; opacity: 0.5; }
+          @page { size: A4 portrait; margin: 10mm 8mm 12mm; }
+          * { box-sizing: border-box; }
+          body { font-family: "Segoe UI", Arial, sans-serif; color: #0f172a; margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          .topo { display: flex; justify-content: space-between; align-items: center; padding-bottom: 4mm; border-bottom: 2px solid #0f766e; }
+          .logos { display: flex; gap: 5mm; height: 12mm; align-items: center; }
+          .logos img { height: 100%; }
+          .emissao { text-align: right; font-size: 8pt; color: #64748b; line-height: 1.4; }
+          h1 { font-size: 15pt; margin: 5mm 0 1mm; color: #0f172a; letter-spacing: -0.3px; }
+          .sub { font-size: 9pt; color: #475569; margin: 0 0 1mm; }
+          .filtros { font-size: 8pt; color: #64748b; margin: 0 0 4mm; }
+          .resumo { display: flex; gap: 3mm; margin: 4mm 0 5mm; }
+          .resumo div { flex: 1; border: 1px solid #cbd5e1; border-left: 3px solid #0f766e; border-radius: 2mm; padding: 2.5mm 3.5mm; }
+          .resumo b { display: block; font-size: 15pt; line-height: 1.1; }
+          .resumo span { font-size: 7.5pt; color: #64748b; text-transform: uppercase; letter-spacing: .5px; font-weight: 700; }
+          table { width: 100%; border-collapse: collapse; font-size: 7.5pt; table-layout: fixed; }
+          thead { display: table-header-group; }
+          th { background: #0f766e; color: #fff; padding: 1.8mm 1.6mm; text-align: left; font-size: 7.5pt; text-transform: uppercase; letter-spacing: .6px; }
+          td { padding: 1.6mm; border-bottom: 1px solid #e2e8f0; vertical-align: top; word-break: break-word; }
+          tr { page-break-inside: avoid; }
+          tbody tr:nth-child(even) td { background: #f8fafc; }
+          .nome { font-weight: 700; text-transform: uppercase; }
+          .doc { font-family: Consolas, monospace; font-size: 7pt; line-height: 1.5; color: #334155; }
+          .doc i { font-style: normal; color: #94a3b8; font-family: "Segoe UI", Arial, sans-serif; }
+          .exame { font-weight: 700; text-transform: uppercase; }
+          .tipo { color: #64748b; font-size: 7.5pt; text-transform: uppercase; }
+          .quando { white-space: nowrap; font-weight: 700; }
+          .quando small { display: block; color: #64748b; font-weight: 600; }
+          .pill { display: inline-block; padding: .5mm 2mm; border-radius: 10mm; font-size: 7pt; font-weight: 700; white-space: nowrap; }
+          .vazio { color: #cbd5e1; }
+          .rodape { margin-top: 6mm; padding-top: 3mm; border-top: 1px solid #cbd5e1; text-align: center; font-size: 7.5pt; color: #94a3b8; font-weight: 600; }
         </style>
       </head>
       <body>
         ${logoHtml}
-        <h1>Relatório de Atendimentos - Exames</h1>
-        <p style="text-align: center; font-size: 8pt; margin-bottom: 4mm;">PERÍODO: ${format(parseISO(startDate), 'dd/MM/yyyy')} ATÉ ${format(parseISO(endDate), 'dd/MM/yyyy')}</p>
-        <p style="text-align: right; font-size: 8pt; margin-bottom: 2mm;"><strong>TOTAL DE REGISTROS: ${filteredAppointments.length}</strong></p>
+        <h1>Relatório de atendimentos — Exames</h1>
+        <p class="sub">Período: <b>${format(parseISO(startDate), "dd/MM/yyyy")}</b> a <b>${format(parseISO(endDate), "dd/MM/yyyy")}</b></p>
+        ${filtros ? `<p class="filtros">Filtros: ${esc(filtros)}</p>` : `<p class="filtros">Sem filtros adicionais</p>`}
+        <div class="resumo">
+          <div><b>${validos.length}</b><span>Exames</span></div>
+          <div><b>${pacs}</b><span>Pacientes</span></div>
+          <div><b>${fin}</b><span>Finalizados</span></div>
+          <div><b>${fal}</b><span>Faltas (${abs}%)</span></div>
+        </div>
         <table>
           <thead>
             <tr>
-              <th>Paciente</th>
-              <th>CPF / SUS</th>
-              <th>Chave SISREG</th>
-              <th>Procedimento / Exame</th>
-              <th>Data / Hora</th>
-              <th>Status</th>
-              <th>Atendente</th>
+              <th style="width:21%">Paciente</th>
+              <th style="width:17%">Documentos</th>
+              <th style="width:19%">Exame</th>
+              <th style="width:10%">Data e hora</th>
+              <th style="width:10%">Chave SISREG</th>
+              <th style="width:9%">Atendente</th>
+              <th style="width:14%">Situação</th>
             </tr>
           </thead>
           <tbody>
-            ${filteredAppointments.map(appt => `
+            ${linhas.map(appt => {
+              const chave = (appt.chave_sisreg && !String(appt.chave_sisreg).includes("IMPORT_SISREG")) ? appt.chave_sisreg : ""
+              const atend = !appt.receptionist_name ? "Sistema" : String(appt.receptionist_name).trim().toUpperCase() === "LOGADO" ? "" : appt.receptionist_name
+              return `
               <tr>
-                <td><strong>${appt.patient_name}</strong></td>
-                <td>CPF: ${appt.cpf || "---"}<br/>SUS: ${appt.sus || "---"}</td>
-                <td>${(appt.chave_sisreg && !appt.chave_sisreg.includes('IMPORT_SISREG')) ? appt.chave_sisreg : "---"}</td>
-                <td>${appt.procedure_name}<br/><span style="font-size: 7.5pt; opacity: 0.8;">${appt.exam_type}</span></td>
-                <td>${format(parseISO(appt.exam_date), 'dd/MM/yyyy')} ${appt.exam_time}</td>
-                <td>${appt.status}</td>
-                <td>${appt.receptionist_name || "SISTEMA"}</td>
-              </tr>
-            `).join('')}
+                <td class="nome">${esc(appt.patient_name)}</td>
+                <td class="doc">${appt.cpf ? `<i>CPF</i> ${esc(maskCPF(appt.cpf))}` : ""}${appt.cpf && appt.sus ? "<br/>" : ""}${appt.sus ? `<i>SUS</i> ${esc(maskCNS(appt.sus))}` : ""}${!appt.cpf && !appt.sus ? '<span class="vazio">—</span>' : ""}</td>
+                <td><span class="exame">${esc(appt.procedure_name)}</span>${appt.exam_type ? `<br/><span class="tipo">${esc(appt.exam_type)}</span>` : ""}</td>
+                <td class="quando">${format(parseISO(appt.exam_date), "dd/MM/yyyy")}<small>${esc(String(appt.exam_time || "").slice(0, 5))}</small></td>
+                <td class="doc">${chave ? esc(chave) : '<span class="vazio">—</span>'}</td>
+                <td>${atend ? esc(atend) : '<span class="vazio">—</span>'}</td>
+                <td><span class="pill" style="color:${corSt[appt.status] || "#475569;background:#f1f5f9"}">${esc(ROTULO[appt.status] || appt.status)}</span></td>
+              </tr>`
+            }).join("")}
           </tbody>
         </table>
-        <div class="footer">DESENVOLVIDO POR GUILHERME SANTOS - AVERO AGENCY</div>
+        <div class="rodape">Ambulatório Digital · HTO Caxias — ${linhas.length} ${linhas.length === 1 ? "registro" : "registros"} listados</div>
         <script>
-          window.onload = function() {
-            setTimeout(function() { window.print(); }, 500);
-          };
+          window.onload = function() { setTimeout(function() { window.print(); }, 500); };
         </script>
       </body>
       </html>
@@ -241,13 +322,14 @@ export default function HistoricoTab() {
     printWindow.document.close()
   }
 
-  const ROTULO: Record<string, string> = { agendado: "Agendado", presente: "Aguardando", realizando: "Realizando", finalizado: "Finalizado", falta: "Falta" }
+  const ROTULO: Record<string, string> = { agendado: "Agendado", presente: "Aguardando", realizando: "Realizando", finalizado: "Finalizado", falta: "Falta", cancelado: "Cancelado" }
   const COR: Record<string, { pill: string; ponto: string }> = {
     agendado: { pill: "bg-sky-50 text-sky-700 border-sky-200", ponto: "bg-sky-500" },
     presente: { pill: "bg-orange-50 text-orange-700 border-orange-200", ponto: "bg-orange-500" },
     realizando: { pill: "bg-blue-50 text-blue-700 border-blue-200", ponto: "bg-blue-500" },
     finalizado: { pill: "bg-emerald-50 text-emerald-700 border-emerald-200", ponto: "bg-emerald-500" },
     falta: { pill: "bg-rose-50 text-rose-700 border-rose-200", ponto: "bg-rose-500" },
+    cancelado: { pill: "bg-slate-100 text-slate-500 border-slate-200", ponto: "bg-slate-400" },
   }
   const corDe = (st: string) => COR[st] || { pill: "bg-slate-50 text-slate-600 border-slate-200", ponto: "bg-slate-400" }
   // Agendamentos antigos gravaram o texto "LOGADO" em vez do nome de quem agendou
@@ -339,6 +421,25 @@ export default function HistoricoTab() {
         </div>
       </div>
 
+      {/* RESUMO DO PERÍODO */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+        {[
+          { r: "Exames", n: resumo.exames, d: "no período e filtros", icon: ClipboardList, cor: "bg-teal-50 text-teal-600 border-teal-100" },
+          { r: "Pacientes", n: resumo.pacientes, d: "atendidos ou agendados", icon: Users, cor: "bg-blue-50 text-blue-600 border-blue-100" },
+          { r: "Finalizados", n: resumo.finalizados, d: "exames realizados", icon: CheckCircle2, cor: "bg-emerald-50 text-emerald-600 border-emerald-100" },
+          { r: "Faltas", n: resumo.faltas, d: `${resumo.abs}% de absenteísmo`, icon: UserX, cor: "bg-rose-50 text-rose-600 border-rose-100" },
+        ].map(c => (
+          <div key={c.r} className="bg-white rounded-3xl p-5 border border-slate-200/70 shadow-sm flex items-center gap-4">
+            <span className={cn("h-12 w-12 rounded-2xl border grid place-items-center shrink-0", c.cor)}><c.icon className="h-6 w-6" /></span>
+            <div>
+              <p className="text-3xl font-bold text-slate-800 tabular-nums leading-none">{c.n.toLocaleString("pt-BR")}</p>
+              <p className="text-sm font-semibold text-slate-600 mt-1">{c.r}</p>
+              <p className="text-xs text-slate-400">{c.d}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+
       {loading ? (
         <div className="h-64 flex flex-col items-center justify-center gap-3">
           <Loader2 className="h-9 w-9 animate-spin text-teal-500" />
@@ -379,8 +480,8 @@ export default function HistoricoTab() {
                         </div>
                       </td>
                       <td className="py-3.5 px-4 text-[11px] leading-5 whitespace-nowrap">
-                        <p className="text-slate-400 font-semibold">CPF <span className="font-mono text-slate-700">{appt.cpf || "—"}</span></p>
-                        <p className="text-slate-400 font-semibold">SUS <span className="font-mono text-slate-700">{appt.sus || "—"}</span></p>
+                        <p className="text-slate-400 font-semibold">CPF <span className="font-mono text-slate-700">{appt.cpf ? maskCPF(appt.cpf) : "—"}</span></p>
+                        <p className="text-slate-400 font-semibold">SUS <span className="font-mono text-slate-700">{appt.sus ? maskCNS(appt.sus) : "—"}</span></p>
                       </td>
                       <td className="py-3.5 px-4">
                         <p className="font-bold text-slate-800 text-xs uppercase leading-tight">{appt.procedure_name}</p>
@@ -421,75 +522,67 @@ export default function HistoricoTab() {
 
       {/* PAINEL LATERAL COM DETALHES DO PACIENTE E HISTÓRICO COMPLETO */}
       <Sheet open={!!selectedPatient} onOpenChange={(open) => !open && setSelectedPatient(null)}>
-        <SheetContent side="right" className="min-w-[400px] w-[500px] sm:max-w-[600px] sm:w-[90vw] p-0 border-l border-slate-200 bg-slate-50 overflow-hidden flex flex-col shadow-2xl">
-          <SheetHeader className="p-8 bg-white border-b border-slate-100 shrink-0 relative z-10">
-            <div className="flex items-center gap-5">
-              <div className="h-14 w-14 rounded-2xl bg-teal-50 border border-teal-100 text-teal-600 flex items-center justify-center font-bold text-xl uppercase shadow-sm">
-                {selectedPatient?.patient_name.charAt(0)}
-              </div>
-              <div>
-                <SheetTitle className="text-xl font-bold font-space uppercase tracking-tight text-slate-800">
-                  {selectedPatient?.patient_name}
-                </SheetTitle>
-                <div className="flex items-center gap-3 mt-1">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5"><Calendar className="h-3.5 w-3.5 text-teal-400" /> Histórico de Exames</span>
-                </div>
-              </div>
-            </div>
+        <SheetContent side="right" className="min-w-[400px] w-[520px] sm:max-w-[620px] sm:w-[90vw] p-0 border-l border-slate-200 bg-slate-50 overflow-hidden flex flex-col shadow-2xl">
+          <SheetHeader className="px-7 py-6 bg-white border-b border-slate-100 shrink-0 space-y-1">
+            <SheetTitle className="text-xl font-bold uppercase text-slate-800 leading-tight">{selectedPatient?.patient_name}</SheetTitle>
+            <SheetDescription className="text-xs font-medium text-slate-400">
+              {carregandoHist ? "Carregando histórico..." : `${historicoPaciente.length} ${historicoPaciente.length === 1 ? "exame" : "exames"} no histórico completo`}
+            </SheetDescription>
           </SheetHeader>
 
-          <div className="flex-1 overflow-y-auto p-8 space-y-8">
-            <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 space-y-4">
-              <h3 className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2 border-b border-slate-50 pb-2">Dados do Paciente</h3>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-1">CPF</p>
-                  <p className="font-bold text-slate-700 text-xs whitespace-nowrap">{selectedPatient?.cpf || "Não Informado"}</p>
-                </div>
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-1">Cartão SUS</p>
-                  <p className="font-bold text-slate-700 text-xs whitespace-nowrap">{selectedPatient?.sus || "Não Informado"}</p>
-                </div>
-                <div className="bg-purple-50 p-3 rounded-xl border border-purple-100 col-span-2">
-                  <p className="text-[9px] font-bold text-purple-400 uppercase tracking-wider mb-1">Chave SISREG</p>
-                  <p className="font-bold text-purple-700 uppercase text-xs">{(selectedPatient?.chave_sisreg && !selectedPatient.chave_sisreg.includes('IMPORT_SISREG')) ? selectedPatient.chave_sisreg : "Não Informado"}</p>
-                </div>
+          <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200/70 grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-[11px] font-semibold text-slate-400">CPF</p>
+                <p className="font-bold text-slate-800 text-sm mt-0.5">{selectedPatient?.cpf ? maskCPF(selectedPatient.cpf) : "Não informado"}</p>
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold text-slate-400">Cartão SUS</p>
+                <p className="font-bold text-slate-800 text-sm mt-0.5">{selectedPatient?.sus ? maskCNS(selectedPatient.sus) : "Não informado"}</p>
+              </div>
+              <div className="col-span-2">
+                <p className="text-[11px] font-semibold text-slate-400">Município</p>
+                <p className="font-bold text-slate-800 text-sm mt-0.5 uppercase">{[selectedPatient?.municipio, selectedPatient?.estado].filter(Boolean).join(" / ") || "Não informado"}</p>
               </div>
             </div>
 
-            <div className="space-y-4">
-              <h3 className="text-[10px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200 pb-2">Todos os Agendamentos Cadastrados</h3>
-              <div className="space-y-3 relative pl-4 border-l-2 border-teal-100">
-                {appointments.filter(a => (a.cpf === selectedPatient?.cpf && a.cpf) || (a.sus === selectedPatient?.sus && a.sus)).length > 0
-                  ? appointments.filter(a => (a.cpf === selectedPatient?.cpf && a.cpf) || (a.sus === selectedPatient?.sus && a.sus)).map((historyItem, idx) => (
-                    <div key={idx} className="relative bg-white p-5 rounded-2xl shadow-sm border border-slate-100 ml-2 hover:border-teal-200 transition-colors">
-                      <div className="absolute top-6 -left-[23px] w-3 h-3 rounded-full bg-teal-400 border-[3px] border-slate-50 shadow-sm" />
-                      <div className="flex justify-between items-start mb-2">
-                        <div>
-                          <p className="text-xs font-bold text-slate-800 uppercase">{historyItem.procedure_name}</p>
-                          <p className="text-[9px] font-bold text-slate-400 uppercase">{historyItem.exam_type}</p>
+            <div className="space-y-3">
+              <h3 className="text-sm font-bold text-slate-700">Todos os exames deste paciente</h3>
+              {carregandoHist ? (
+                <div className="py-12 flex justify-center"><Loader2 className="h-7 w-7 animate-spin text-teal-500" /></div>
+              ) : historicoPaciente.length === 0 ? (
+                <div className="bg-white p-6 rounded-2xl border border-slate-200/70 text-center text-sm font-semibold text-slate-400">Nenhum exame encontrado.</div>
+              ) : (
+                <ol className="relative border-l-2 border-teal-100 ml-2 space-y-3">
+                  {historicoPaciente.map(h => {
+                    const cor = corDe(h.status)
+                    const chaveH = (h.chave_sisreg && !h.chave_sisreg.includes("IMPORT_SISREG")) ? h.chave_sisreg : null
+                    return (
+                      <li key={h.id} className="relative pl-5">
+                        <span className={cn("absolute -left-[7px] top-5 h-3 w-3 rounded-full ring-4 ring-slate-50", cor.ponto)} />
+                        <div className="bg-white p-4 rounded-2xl border border-slate-200/70 shadow-sm">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-[13px] font-bold text-slate-800 uppercase leading-snug">{h.procedure_name}</p>
+                              {h.exam_type && <p className="text-xs font-semibold text-slate-400 uppercase mt-0.5">{h.exam_type}</p>}
+                            </div>
+                            <span className={cn("shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold", cor.pill)}>
+                              <span className={cn("h-1.5 w-1.5 rounded-full", cor.ponto)} />{ROTULO[h.status] || h.status}
+                            </span>
+                          </div>
+                          <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-slate-500">
+                            <span className="inline-flex items-center gap-1.5 tabular-nums"><Calendar className="h-3.5 w-3.5 text-teal-500" />{format(parseISO(h.exam_date), "dd/MM/yyyy")}</span>
+                            <span className="inline-flex items-center gap-1.5 tabular-nums"><Clock className="h-3.5 w-3.5 text-orange-400" />{String(h.exam_time || "").slice(0, 5)}</span>
+                            <span className="uppercase">{atendente(h.receptionist_name)}</span>
+                            {chaveH && <span className="text-purple-700">SISREG {chaveH}</span>}
+                            {h.result_delivered && <span className="text-emerald-600">Resultado entregue</span>}
+                          </div>
                         </div>
-                        <span className={`px-2 py-1 text-[8px] rounded-md uppercase font-bold tracking-wider border ${historyItem.status === 'presente' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' :
-                            historyItem.status === 'falta' ? 'bg-rose-50 text-rose-600 border-rose-100' :
-                              'bg-cyan-50 text-cyan-600 border-cyan-100'
-                          }`}>
-                          {historyItem.status}
-                        </span>
-                      </div>
-                      <div className="mt-3 pt-3 border-t border-slate-50 flex items-center justify-between text-[9px] font-bold text-slate-500">
-                        <span className="flex items-center gap-1.5"><Calendar className="h-3 w-3 text-emerald-500" /> {format(parseISO(historyItem.exam_date), 'dd/MM/yyyy')}</span>
-                        <span className="flex items-center gap-1.5"><Clock className="h-3 w-3 text-orange-400" /> {historyItem.exam_time}</span>
-                        <span className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-md">{historyItem.receptionist_name || "SISTEMA"}</span>
-                       </div>
-                    </div>
-                  ))
-                  : (
-                    <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-100 ml-2">
-                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider text-center">Nenhum histórico passado encontrado.</p>
-                    </div>
-                  )
-                }
-              </div>
+                      </li>
+                    )
+                  })}
+                </ol>
+              )}
             </div>
           </div>
         </SheetContent>

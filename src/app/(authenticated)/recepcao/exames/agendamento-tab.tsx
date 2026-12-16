@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useMemo, useRef, memo } from "react"
+import { maskCNS, soDigitos } from "@/lib/mascaras"
 import { createBrowserClient } from "@supabase/ssr"
 import { createPortal } from "react-dom"
 import {
@@ -13,6 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { format, parseISO, addMonths, subMonths, subDays, addDays, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isToday } from "date-fns"
 import { ptBR } from "date-fns/locale"
+import { cn } from "@/lib/utils"
 import { searchMasterPatients, upsertMasterPatient } from "@/lib/patient-search"
 import { ExamManagerModal } from "@/components/exam-manager-modal"
 import { useAuth } from "@/lib/auth-context"
@@ -221,16 +223,6 @@ export default function AgendamentoTab() {
       return acc
     }, {})
     setDynamicTypes(typeMap)
-
-    if (exams[0] && !exams[0].procedure_name && pData && pData.length > 0) {
-      const pName = pData[0].name
-      setExams([{
-        ...exams[0],
-        procedure_name: pName,
-        exam_type: typeMap[pName]?.[0] || ""
-      }])
-      setSelectedProcedureForVagas(pName)
-    }
   }
 
   useEffect(() => {
@@ -259,6 +251,7 @@ export default function AgendamentoTab() {
         .select("exam_date")
         .eq("procedure_name", selectedProcedureForVagas)
         .neq("status", "cancelado")
+        .eq("is_encaixe", false).or("exam_type.is.null,exam_type.neq.SISREG")
         .gte("exam_date", start)
         .lte("exam_date", end)
 
@@ -402,6 +395,7 @@ export default function AgendamentoTab() {
 
     // Validação básica inicial antes de abrir a janela
     if (!formData.patient_name) return
+    if (exams.some(x => !x.procedure_name)) { avisar("Selecione o procedimento do exame antes de confirmar."); return }
     
     // Abrir a janela IMEDIATAMENTE no clique para evitar bloqueio de pop-up
     const printWindow = window.open('', '_blank')
@@ -415,8 +409,30 @@ export default function AgendamentoTab() {
       const sus = formData.sus?.trim()
 
       // 1. Validações internas e de 30 dias (Re-trigger deploy)
+      const hojeStr = format(new Date(), 'yyyy-MM-dd')
+      const noPedido: Record<string, number> = {}   // vagas já "usadas" pelos exames anteriores deste mesmo pedido
+      const totais: Record<string, number> = {}
       for (const exam of exams) {
         if (!exam.procedure_name || !exam.exam_date) continue
+
+        if (exam.exam_date < hojeStr) {
+          avisar(`⚠️ DATA JÁ PASSOU!\n\n"${exam.procedure_name}" está com a data ${format(parseISO(exam.exam_date), 'dd/MM/yyyy')}. Escolha hoje ou uma data futura.`)
+          printWindow?.close()
+          setIsSubmitting(false)
+          return
+        }
+
+        // 30 dias entre exames iguais do próprio pedido (os do banco são checados abaixo)
+        const conflitoNoPedido = exams.find(o =>
+          o !== exam && o.procedure_name === exam.procedure_name && o.exam_type === exam.exam_type && o.exam_date && o.exam_date !== exam.exam_date &&
+          Math.abs(new Date(o.exam_date + 'T00:00:00').getTime() - new Date(exam.exam_date + 'T00:00:00').getTime()) <= 30 * 86400000
+        )
+        if (conflitoNoPedido) {
+          avisar(`⚠️ RESTRIÇÃO DE 30 DIAS!\n\nO pedido tem "${exam.procedure_name} (${exam.exam_type})" em ${format(parseISO(exam.exam_date), 'dd/MM/yyyy')} e em ${format(parseISO(conflitoNoPedido.exam_date), 'dd/MM/yyyy')}. Não é permitido repetir o mesmo exame em menos de 30 dias.`)
+          printWindow?.close()
+          setIsSubmitting(false)
+          return
+        }
 
         // Verificação interna: duplicidade no mesmo pedido (Mesmo Procedimento + Mesma Especificação + Mesma Data)
         const sameExamsInOrder = exams.filter(e => 
@@ -478,16 +494,23 @@ export default function AgendamentoTab() {
           .eq("procedure_name", exam.procedure_name)
           .eq("exam_date", exam.exam_date)
           .neq("status", "cancelado")
+          .eq("is_encaixe", false).or("exam_type.is.null,exam_type.neq.SISREG")
 
         const total = config?.total_slots || 0
-        const occupied = count || 0
+        const chave = `${exam.procedure_name}|${exam.exam_date}`
+        const occupied = (count || 0) + (noPedido[chave] || 0)
+        totais[chave] = total
 
         if (occupied >= total) {
-          avisar(`⚠️ VAGAS ESGOTADAS!\n\nO procedimento "${exam.procedure_name}" para o dia ${format(parseISO(exam.exam_date), 'dd/MM/yyyy')} atingiu o limite de ${total} vagas.`)
+          const dia = format(parseISO(exam.exam_date), 'dd/MM/yyyy')
+          avisar(total === 0
+            ? `⚠️ SEM VAGAS DEFINIDAS!\n\nNão há vagas configuradas para "${exam.procedure_name}" no dia ${dia}. Defina as vagas em Config. Vagas.`
+            : `⚠️ VAGAS ESGOTADAS!\n\nO procedimento "${exam.procedure_name}" para o dia ${dia} atingiu o limite de ${total} vagas.`)
           printWindow?.close()
           setIsSubmitting(false)
           return
         }
+        noPedido[chave] = (noPedido[chave] || 0) + 1
       }
 
       // 3. Efetuar Agendamento
@@ -509,6 +532,21 @@ export default function AgendamentoTab() {
       const { data, error } = await supabase.from("exam_appointments").insert(inserts).select()
       if (error) throw error
 
+      // Conferência final: se outra recepcionista pegou a última vaga ao mesmo tempo, desfaz este pedido
+      for (const chave of Object.keys(totais)) {
+        const [proc, dia] = chave.split("|")
+        const { count: depois } = await supabase.from("exam_appointments").select("*", { count: "exact", head: true })
+          .eq("procedure_name", proc).eq("exam_date", dia).neq("status", "cancelado")
+          .eq("is_encaixe", false).or("exam_type.is.null,exam_type.neq.SISREG")
+        if ((depois || 0) > totais[chave]) {
+          await supabase.from("exam_appointments").delete().in("id", (data || []).map((r: any) => r.id))
+          avisar(`⚠️ A última vaga de "${proc}" em ${format(parseISO(dia), 'dd/MM/yyyy')} acabou de ser ocupada por outro agendamento. Nada foi salvo, escolha outro dia.`)
+          printWindow?.close()
+          fetchSlotsWithBalances()
+          return
+        }
+      }
+
       await upsertMasterPatient({
         full_name: formData.patient_name.toUpperCase(),
         cpf: cleanCPF || undefined,
@@ -528,12 +566,14 @@ export default function AgendamentoTab() {
       }
 
       setFormData({ patient_name: "", cpf: "", sus: "", chave_sisreg: "", municipio: "", estado: "MA" })
+      setSelectedProcedureForVagas(null)
       setExams([{
         id: Math.random().toString(36).substr(2, 9),
         exam_date: format(new Date(), 'yyyy-MM-dd'),
         exam_time: format(new Date(), 'HH:mm'),
-        procedure_name: dynamicProcedures[0] || "",
-        exam_type: dynamicTypes[dynamicProcedures[0]]?.[0] || ""
+        procedure_name: "",
+        exam_type: "",
+        isSlotSelected: false
       }])
     } catch (err) {
       console.error(err)
@@ -811,17 +851,17 @@ export default function AgendamentoTab() {
         {/* FORM SIDE */}
         <div className="xl:col-span-8 flex flex-col gap-6">
           <div className="bg-white rounded-3xl p-6 lg:p-8 shadow-sm border border-slate-200/70 relative">
-            <div className="flex items-center justify-between mb-8">
-              <div className="flex items-center gap-3.5">
-                <div className="h-12 w-12 bg-teal-50 text-teal-600 rounded-2xl border border-teal-100 grid place-items-center">
-                  <CalendarDays className="h-6 w-6" />
+            <div className="-mx-6 lg:-mx-8 -mt-6 lg:-mt-8 mb-8 px-6 lg:px-8 py-6 rounded-t-3xl bg-gradient-to-r from-teal-700 via-teal-600 to-emerald-500 text-white flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="h-14 w-14 bg-white/15 border border-white/25 rounded-2xl grid place-items-center">
+                  <CalendarDays className="h-7 w-7" />
                 </div>
                 <div>
-                  <h2 className="text-xl font-bold text-slate-800 leading-tight">Novo agendamento de exame</h2>
-                  <p className="text-xs text-slate-400 font-medium">Preencha o paciente e escolha o exame e a vaga</p>
+                  <h2 className="text-2xl font-bold leading-tight">Novo agendamento de exame</h2>
+                  <p className="text-sm text-teal-50/80 font-medium">Paciente, exame e vaga em um só lugar</p>
                 </div>
               </div>
-              <Button onClick={() => setIsManagerOpen(true)} variant="ghost" className="bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 font-semibold text-xs gap-2 rounded-xl h-10">
+              <Button onClick={() => setIsManagerOpen(true)} type="button" variant="ghost" className="bg-white/15 hover:bg-white/25 text-white border border-white/25 font-semibold text-xs gap-2 rounded-xl h-10 hover:text-white">
                 <Settings2 className="h-4 w-4" /> Ajustes Oficiais
               </Button>
             </div>
@@ -877,7 +917,7 @@ export default function AgendamentoTab() {
                 <div className="md:col-span-2 space-y-1">
                   <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Cartão SUS</Label>
                   <div className="relative">
-                    <Input value={formData.sus} onChange={e => setFormData(p => ({ ...p, sus: e.target.value }))} className="h-12 pl-10 !bg-white border-slate-300 rounded-xl text-sm font-semibold text-slate-800 shadow-sm focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15" placeholder="000 0000 0000 0000" />
+                    <Input value={maskCNS(formData.sus)} inputMode="numeric" onChange={e => setFormData(p => ({ ...p, sus: soDigitos(e.target.value).slice(0, 15) }))} className="h-12 pl-10 !bg-white border-slate-300 rounded-xl text-sm font-semibold text-slate-800 shadow-sm focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15" placeholder="000 0000 0000 0000" />
                     <Users className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                   </div>
                 </div>
@@ -964,27 +1004,27 @@ export default function AgendamentoTab() {
                                   onAddNew={(v: string) => handleAddNewType(exam.procedure_name, v)}
                                 />
                               </div>
-                              <div className="w-[130px] space-y-1 animate-in zoom-in-95 duration-300">
+                              <div className="w-[170px] space-y-1 animate-in zoom-in-95 duration-300">
                                 <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Data</Label>
-                                <Input type="date" value={exam.exam_date} onChange={e => updateExam(exam.id, 'exam_date', e.target.value)} className="h-12 bg-white border-slate-200 rounded-xl text-[10px] font-bold text-slate-700 text-center shadow-sm focus:border-teal-400 outline-none transition-colors" />
+                                <Input type="date" value={exam.exam_date} onChange={e => updateExam(exam.id, 'exam_date', e.target.value)} className="h-12 !bg-white border-slate-300 rounded-xl text-sm font-semibold text-slate-800 shadow-sm focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15" />
                               </div>
-                              <div className="w-[100px] space-y-1 animate-in zoom-in-95 duration-300">
+                              <div className="w-[130px] space-y-1 animate-in zoom-in-95 duration-300">
                                 <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Horário</Label>
-                                <Input type="time" value={exam.exam_time} onChange={e => updateExam(exam.id, 'exam_time', e.target.value)} className="h-12 bg-white border-slate-200 rounded-xl text-[10px] font-bold text-slate-700 text-center shadow-sm focus:border-teal-400 outline-none transition-colors" />
+                                <Input type="time" value={String(exam.exam_time || "").slice(0, 5)} onChange={e => updateExam(exam.id, 'exam_time', e.target.value)} className="h-12 !bg-white border-slate-300 rounded-xl text-sm font-semibold text-slate-800 shadow-sm focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15" />
                               </div>
                             </>
                           )}
 
                           {/* Pagination always visible if procedure selected */}
                           {exam.procedure_name && (
-                            <div className="flex items-center gap-2 pt-4">
-                              <Button type="button" onClick={() => setCurrentVagasMonth(subMonths(currentVagasMonth, 1))} variant="ghost" className="h-10 w-10 p-0 rounded-xl bg-white border border-slate-200 shadow-sm">
+                            <div className="flex items-center gap-2">
+                              <Button type="button" onClick={() => setCurrentVagasMonth(subMonths(currentVagasMonth, 1))} variant="ghost" className="h-12 w-12 p-0 rounded-xl bg-white border border-slate-300 shadow-sm">
                                 <ChevronRight className="h-4 w-4 rotate-180 text-slate-400" />
                               </Button>
-                              <div className="text-[9px] font-black uppercase text-slate-600 bg-white border border-slate-200 px-4 h-10 flex items-center rounded-xl shadow-sm min-w-[120px] justify-center">
+                              <div className="text-xs font-bold capitalize text-slate-700 bg-white border border-slate-300 px-4 h-12 flex items-center rounded-xl shadow-sm min-w-[130px] justify-center">
                                 {format(currentVagasMonth, 'MMM yyyy', { locale: ptBR })}
                               </div>
-                              <Button type="button" onClick={() => setCurrentVagasMonth(addMonths(currentVagasMonth, 1))} variant="ghost" className="h-10 w-10 p-0 rounded-xl bg-white border border-slate-200 shadow-sm">
+                              <Button type="button" onClick={() => setCurrentVagasMonth(addMonths(currentVagasMonth, 1))} variant="ghost" className="h-12 w-12 p-0 rounded-xl bg-white border border-slate-300 shadow-sm">
                                 <ChevronRight className="h-4 w-4 text-slate-400" />
                               </Button>
                             </div>
@@ -996,66 +1036,40 @@ export default function AgendamentoTab() {
                       {!exam.isSlotSelected && exam.procedure_name && (
                         <div className="space-y-3 animate-in fade-in slide-in-from-top-4 duration-500 pl-4 border-l-4 border-teal-500/20">
                           <div className="flex items-center justify-between px-2">
-                            <Label className="text-[10px] font-black uppercase text-teal-600 tracking-widest flex items-center gap-2">
-                              <CalendarDays className="h-3 w-3" /> Vagas: {exam.procedure_name}
+                            <Label className="text-xs font-bold text-teal-700 flex items-center gap-2">
+                              <CalendarDays className="h-4 w-4" /> Escolha a data — {exam.procedure_name}
                             </Label>
                             {isLoadingSlots && <Loader2 className="h-4 w-4 animate-spin text-teal-500" />}
                           </div>
                           
-                          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-                            <div className="max-h-[400px] overflow-y-auto">
-                              <table className="w-full text-left border-collapse">
-                                <thead className="bg-slate-50 text-slate-500 sticky top-0 z-10 border-b border-slate-200">
-                                  <tr>
-                                    <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider">Data / Dia</th>
-                                    <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider text-right">Saldo</th>
-                                    <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider text-center">Ação</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                  {slotsWithBalances.length === 0 ? (
-                                    <tr>
-                                      <td colSpan={3} className="px-6 py-12 text-center text-[10px] font-bold text-slate-400 uppercase italic">
-                                        Nenhuma vaga configurada para este período.
-                                      </td>
-                                    </tr>
-                                  ) : (
-                                    slotsWithBalances.map((s, idx) => (
-                                      <tr key={idx} className={`hover:bg-teal-50/30 transition-colors ${s.balance <= 0 ? 'bg-rose-50' : ''}`}>
-                                        <td className="px-6 py-4">
-                                          <div className="flex flex-col">
-                                            <span className={`text-[10px] font-black uppercase ${s.balance <= 0 ? 'text-rose-600' : 'text-slate-700'}`}>
-                                              {format(s.date, "dd.MM.yyyy — EEE", { locale: ptBR })}
-                                            </span>
-                                            <span className={`text-[8px] font-bold ${s.balance <= 0 ? 'text-rose-400 animate-pulse' : 'text-slate-400'}`}>
-                                              {s.balance <= 0 ? 'INDISPONÍVEL' : 'DISPONÍVEL'}
-                                            </span>
-                                          </div>
-                                        </td>
-                                        <td className="px-6 py-4 text-right">
-                                          <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[9px] font-black ${s.balance > 0 ? 'bg-teal-50 text-teal-600 border border-teal-100' : 'bg-rose-600 text-white shadow-sm'}`}>
-                                            {s.balance <= 0 ? 'ESGOTADO' : `${s.balance} VAGAS`}
-                                          </div>
-                                        </td>
-                                        <td className="px-6 py-4 text-center">
-                                          <Button 
-                                            type="button" 
-                                            disabled={s.balance <= 0}
-                                            onClick={() => {
-                                              updateExam(exam.id, 'exam_date', s.dateStr)
-                                              updateExam(exam.id, 'isSlotSelected', true)
-                                            }}
-                                            className={`h-9 px-6 text-[10px] font-black uppercase rounded-xl shadow-sm transition-all ${s.balance > 0 ? 'bg-teal-500 hover:bg-teal-600 text-white hover:scale-105 active:scale-95' : 'bg-slate-100 text-slate-400'}`}
-                                          >
-                                            Selecionar
-                                          </Button>
-                                        </td>
-                                      </tr>
-                                    ))
-                                  )}
-                                </tbody>
-                              </table>
-                            </div>
+                          <div className="max-h-[420px] overflow-y-auto grid sm:grid-cols-2 gap-3 pr-1">
+                            {slotsWithBalances.length === 0 ? (
+                              <div className="sm:col-span-2 bg-white border border-dashed border-slate-300 rounded-2xl py-12 text-center text-sm font-semibold text-slate-400">
+                                Nenhuma vaga configurada para este período.
+                              </div>
+                            ) : (
+                              slotsWithBalances.map((s, i) => {
+                                const esgotado = s.balance <= 0
+                                const pct = s.total > 0 ? Math.min(100, Math.round((s.occupied / s.total) * 100)) : 100
+                                return (
+                                  <button key={i} type="button" disabled={esgotado}
+                                    onClick={() => { updateExam(exam.id, 'exam_date', s.dateStr); updateExam(exam.id, 'isSlotSelected', true) }}
+                                    className={cn("group text-left flex items-center gap-4 p-4 rounded-2xl border transition-all", esgotado ? "bg-slate-50 border-slate-200 opacity-60 cursor-not-allowed" : "bg-white border-slate-200 hover:border-teal-400 hover:shadow-md hover:-translate-y-0.5")}>
+                                    <div className={cn("h-14 w-14 rounded-xl grid place-items-center shrink-0 leading-none text-center", esgotado ? "bg-slate-200 text-slate-500" : "bg-teal-50 text-teal-700 group-hover:bg-teal-600 group-hover:text-white transition-colors")}>
+                                      <span><b className="block text-xl font-bold">{format(s.date, "dd")}</b><span className="block text-[10px] font-bold uppercase mt-0.5">{format(s.date, "MMM", { locale: ptBR })}</span></span>
+                                    </div>
+                                    <div className="flex-1 min-w-0">
+                                      <p className="text-sm font-bold text-slate-800 capitalize">{format(s.date, "EEEE", { locale: ptBR })}</p>
+                                      <div className="mt-2 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className={cn("h-full rounded-full", esgotado ? "bg-rose-400" : pct >= 80 ? "bg-amber-400" : "bg-teal-500")} style={{ width: `${pct}%` }} /></div>
+                                      <p className={cn("text-xs font-bold mt-1.5", esgotado ? "text-rose-600" : "text-slate-500")}>
+                                        {esgotado ? "Esgotado" : <><span className="text-teal-700">{s.balance}</span> {s.balance === 1 ? "vaga livre" : "vagas livres"} <span className="text-slate-400 font-semibold">de {s.total}</span></>}
+                                      </p>
+                                    </div>
+                                    {!esgotado && <ChevronRight className="h-5 w-5 text-slate-300 group-hover:text-teal-500 shrink-0" />}
+                                  </button>
+                                )
+                              })
+                            )}
                           </div>
                         </div>
                       )}
@@ -1085,85 +1099,69 @@ export default function AgendamentoTab() {
         {/* HOLO MODELS SIDE */}
         <div className="xl:col-span-4 flex flex-col gap-6">
           {/* LISTA DE AGENDADOS - RELOCATED TO SIDEBAR */}
-          <div className="bg-white rounded-3xl p-6 border border-slate-200/70 shadow-sm flex flex-col gap-6 sticky top-4">
-            <div className="flex flex-col gap-4">
-              <h3 className="text-lg font-bold font-space text-slate-800 uppercase tracking-tight flex items-center gap-3">
-                <div className="p-2 bg-blue-50 text-blue-500 rounded-xl border border-blue-100 shadow-sm">
-                  <ClipboardList className="h-4 w-4" />
-                </div>
-                Agenda Diária
-              </h3>
-              
-              <div className="flex flex-col gap-3">
-                <div className="bg-slate-50 border border-slate-200 p-2 px-4 rounded-xl flex flex-col">
-                  <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider leading-none mb-1">Data Filtro</span>
-                  <input type="date" value={selectedAgendadoDate} onChange={e => setSelectedAgendadoDate(e.target.value)} className="bg-transparent border-none text-[10px] font-bold text-slate-700 outline-none p-0 uppercase" />
-                </div>
-                <div className="relative group">
-                  <Input value={appointmentSearch} onChange={e => setAppointmentSearch(e.target.value)} className="bg-white border-slate-200 rounded-xl h-10 w-full pl-9 text-[10px] font-bold uppercase text-slate-700 shadow-sm focus:border-teal-400 outline-none transition-colors" placeholder="LOCALIZAR..." />
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 group-focus-within:text-teal-500" />
-                </div>
+          <div className="bg-white rounded-3xl border border-slate-200/70 shadow-sm overflow-hidden sticky top-4">
+            <div className="p-5 bg-gradient-to-br from-slate-800 to-slate-700 text-white">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-lg font-bold flex items-center gap-2.5"><ClipboardList className="h-5 w-5 text-teal-300" /> Agenda do dia</h3>
+                <span className="px-2.5 py-1 rounded-full bg-white/15 text-xs font-bold tabular-nums">{groupedAppointments.length} {groupedAppointments.length === 1 ? "paciente" : "pacientes"}</span>
               </div>
+              <div className="mt-4 flex items-center gap-2">
+                <button type="button" aria-label="Dia anterior" onClick={() => setSelectedAgendadoDate(format(addDays(parseISO(selectedAgendadoDate), -1), "yyyy-MM-dd"))} className="h-10 w-10 rounded-xl bg-white/10 hover:bg-white/20 grid place-items-center"><ChevronRight className="h-4 w-4 rotate-180" /></button>
+                <label className="relative flex-1 h-10 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center gap-2 cursor-pointer transition-colors">
+                  <CalendarDays className="h-4 w-4 text-teal-300" />
+                  <span className="text-sm font-bold tabular-nums">{(() => { try { return format(parseISO(selectedAgendadoDate), "dd/MM/yyyy") } catch { return "--/--/----" } })()}</span>
+                  <input type="date" value={selectedAgendadoDate} onChange={e => e.target.value && setSelectedAgendadoDate(e.target.value)} onClick={e => (e.currentTarget as any).showPicker?.()} aria-label="Escolher data" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                </label>
+                <button type="button" aria-label="Próximo dia" onClick={() => setSelectedAgendadoDate(format(addDays(parseISO(selectedAgendadoDate), 1), "yyyy-MM-dd"))} className="h-10 w-10 rounded-xl bg-white/10 hover:bg-white/20 grid place-items-center"><ChevronRight className="h-4 w-4" /></button>
+              </div>
+              <p className="mt-2 text-xs font-medium text-white/60 lowercase first-letter:uppercase text-center">{(() => { try { return format(parseISO(selectedAgendadoDate), "EEEE, dd 'de' MMMM", { locale: ptBR }) } catch { return "" } })()}</p>
             </div>
 
-            <div className="flex flex-col gap-4 max-h-[1200px] overflow-y-auto pr-1 no-scrollbar">
-              {groupedAppointments.length === 0 ? (
-                <div className="py-10 text-center opacity-70">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Nenhum agendamento</p>
-                </div>
-              ) : (
-                groupedAppointments.map(group => (
-                  <div key={group.id} className="bg-white hover:bg-slate-50 border border-slate-200 rounded-2xl p-4 transition-colors group">
-                    <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="text-xs font-bold text-slate-800 uppercase tracking-tight leading-tight" title={group.patient_name}>{group.patient_name}</p>
-                        <span className="shrink-0 text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-100 px-2 py-0.5 rounded-md">
-                          {group.all_procedures.length} {group.all_procedures.length === 1 ? "exame" : "exames"}
-                        </span>
-                      </div>
+            <div className="p-4 space-y-3">
+              <div className="relative group">
+                <Input value={appointmentSearch} onChange={e => setAppointmentSearch(e.target.value)} className="bg-slate-50 border-slate-200 rounded-xl h-11 w-full pl-10 text-sm font-semibold text-slate-700 focus:bg-white focus:border-teal-400" placeholder="Localizar paciente…" />
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-teal-500" />
+              </div>
 
-                      <div className="flex flex-col gap-1.5 max-h-32 overflow-y-auto pr-1">
+              <div className="flex flex-col gap-3 max-h-[900px] overflow-y-auto pr-1 no-scrollbar">
+                {groupedAppointments.length === 0 ? (
+                  <div className="py-12 text-center">
+                    <CalendarDays className="h-9 w-9 text-slate-300 mx-auto" />
+                    <p className="text-sm font-bold text-slate-500 mt-2">Nenhum agendamento</p>
+                    <p className="text-xs text-slate-400 mt-0.5">para esta data</p>
+                  </div>
+                ) : (
+                  groupedAppointments.map(group => (
+                    <div key={group.id} className="bg-white hover:bg-slate-50 border border-slate-200 rounded-2xl p-4 transition-colors">
+                      <div className="flex items-start justify-between gap-3">
+                        <p className="text-sm font-bold text-slate-800 uppercase leading-tight" title={group.patient_name}>{group.patient_name}</p>
+                        <span className="shrink-0 inline-flex items-center gap-1 text-xs font-bold bg-orange-50 text-orange-600 border border-orange-100 px-2 py-0.5 rounded-lg tabular-nums"><Clock className="h-3 w-3" />{String(group.exam_time || "").slice(0, 5)}</span>
+                      </div>
+                      <div className="mt-3 flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
                         {group.all_procedures.map((p: any) => (
-                          <div key={p.id} className="flex flex-col gap-0.5 border-l-2 border-teal-400 pl-2">
-                            <p className="text-[9px] font-bold text-teal-600 uppercase tracking-wider leading-none">{p.procedure_name}</p>
-                            <p className="text-[8px] font-bold text-slate-500 uppercase leading-none">{p.exam_time}</p>
-                          </div>
+                          <span key={p.id} className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase text-teal-700 bg-teal-50 border border-teal-100 rounded-lg px-2 py-1">
+                            {p.procedure_name}{p.exam_time && String(p.exam_time).slice(0, 5) !== String(group.exam_time || "").slice(0, 5) ? <span className="text-teal-500/70 font-semibold">· {String(p.exam_time).slice(0, 5)}</span> : null}
+                          </span>
                         ))}
                       </div>
-
-                      <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-                        <div className="flex items-center gap-1 text-slate-500 font-bold text-[9px]">
-                          <Clock className="h-3 w-3 text-orange-400" /> {group.exam_time}
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <Button
-                            size="icon" variant="ghost"
-                            onClick={() => printAppointment(group)}
-                            className="h-7 w-7 rounded-lg text-slate-400 hover:bg-teal-50 hover:text-teal-600 transition-colors"
-                          >
-                            <Printer className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            size="icon" variant="ghost"
-                            onClick={async () => {
-                              if (group.all_procedures.length > 1) {
-                                if (await confirmar(`Deseja cancelar TODOS os exames de ${group.patient_name}?`)) {
-                                  group.all_procedures.forEach((p: any) => cancelAppointment(p.id, group.patient_name))
-                                }
-                              } else {
-                                cancelAppointment(group.id, group.patient_name)
+                      <div className="flex items-center justify-end gap-1 pt-3 mt-3 border-t border-slate-100">
+                        <Button size="sm" variant="ghost" onClick={() => printAppointment(group)} className="h-8 px-2.5 rounded-lg text-xs font-bold text-slate-500 hover:bg-teal-50 hover:text-teal-700 gap-1.5"><Printer className="h-3.5 w-3.5" /> Imprimir</Button>
+                        <Button size="sm" variant="ghost"
+                          onClick={async () => {
+                            if (group.all_procedures.length > 1) {
+                              if (await confirmar(`Deseja cancelar TODOS os exames de ${group.patient_name}?`)) {
+                                group.all_procedures.forEach((p: any) => cancelAppointment(p.id, group.patient_name))
                               }
-                            }}
-                            className="h-7 w-7 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-500 transition-colors"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
+                            } else {
+                              cancelAppointment(group.id, group.patient_name)
+                            }
+                          }}
+                          className="h-8 px-2.5 rounded-lg text-xs font-bold text-slate-500 hover:bg-rose-50 hover:text-rose-600 gap-1.5"><Trash2 className="h-3.5 w-3.5" /> Cancelar</Button>
                       </div>
                     </div>
-                  </div>
-                ))
-              )}
+                  ))
+                )}
+              </div>
             </div>
           </div>
         </div>

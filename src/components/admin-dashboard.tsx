@@ -1,6 +1,8 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { ehPacienteTeste } from "@/lib/paciente-teste"
+import { dentroDoPeriodo, paraIsoData, type Periodo as PeriodoGlobal } from "@/lib/periodo"
 import { format } from "date-fns"
 import {
   Baby, Home, Database, CalendarCheck, Users, UserCog, Stethoscope,
@@ -67,8 +69,11 @@ function agrupar<T>(itens: T[], campo: (i: T) => string | null | undefined): Agr
     .sort((a, b) => b.total - a.total || a.nome.localeCompare(b.nome))
 }
 
-export function AdminDashboard({ onAbrirEquipe }: { onAbrirEquipe?: () => void }) {
-  const { patients, doctors, receptionists, consultations } = useAuth()
+export function AdminDashboard({ onAbrirEquipe, periodoGlobal }: { onAbrirEquipe?: () => void; periodoGlobal?: PeriodoGlobal }) {
+  const { patients: todosPacientes, doctors, receptionists, consultations: todasConsultas } = useAuth()
+  // Paciente de teste nunca entra nos indicadores
+  const patients = useMemo(() => todosPacientes.filter(p => !ehPacienteTeste(p.paciente, p.cpf)), [todosPacientes])
+  const consultations = useMemo(() => todasConsultas.filter(c => !ehPacienteTeste(c.patient_name, c.cpf)), [todasConsultas])
 
   const [periodo, setPeriodo] = useState<Periodo>("tudo")
   const [selecionada, setSelecionada] = useState<string | null>(null)
@@ -77,6 +82,7 @@ export function AdminDashboard({ onAbrirEquipe }: { onAbrirEquipe?: () => void }
 
   // Internações do período escolhido
   const noPeriodo = useMemo(() => {
+    if (periodoGlobal) return patients.filter(p => dentroDoPeriodo(paraIsoData(p.data), periodoGlobal))
     if (periodo === "tudo") return patients
     const hoje = new Date()
     hoje.setHours(0, 0, 0, 0)
@@ -86,7 +92,7 @@ export function AdminDashboard({ onAbrirEquipe }: { onAbrirEquipe?: () => void }
       const d = parseData(p.data)
       return !!d && d >= inicio
     })
-  }, [patients, periodo])
+  }, [patients, periodo, periodoGlobal])
 
   const ranking = useMemo(() => agrupar(noPeriodo, p => p.recepcionista), [noPeriodo])
   const nomeSelecionada = ranking.find(r => r.chave === selecionada)?.nome
@@ -130,7 +136,7 @@ export function AdminDashboard({ onAbrirEquipe }: { onAbrirEquipe?: () => void }
   const totalPeriodo = noPeriodo.length
   const maiorCidade = cidades[0]?.total || 1
 
-  const rotuloPeriodo = PERIODOS.find(p => p.value === periodo)!.label.toLowerCase()
+  const rotuloPeriodo = periodoGlobal ? periodoGlobal.rotulo.toLowerCase() : PERIODOS.find(p => p.value === periodo)!.label.toLowerCase()
 
   return (
     <div className="space-y-6">
@@ -142,7 +148,7 @@ export function AdminDashboard({ onAbrirEquipe }: { onAbrirEquipe?: () => void }
             {selecionada ? (
               <>Mostrando os registros de <span className="font-semibold text-foreground">{nomeSelecionada}</span></>
             ) : (
-              <>Internações registradas · {periodo === "tudo" ? "todo o período" : rotuloPeriodo}</>
+              <>Internações registradas · {!periodoGlobal && periodo === "tudo" ? "todo o período" : rotuloPeriodo}</>
             )}
           </p>
         </div>
@@ -156,7 +162,7 @@ export function AdminDashboard({ onAbrirEquipe }: { onAbrirEquipe?: () => void }
               <X className="h-3.5 w-3.5" />
             </button>
           )}
-          <div className="inline-flex p-1 rounded-xl bg-card border border-border/60 shadow-sm" role="tablist" aria-label="Período">
+          {!periodoGlobal && <div className="inline-flex p-1 rounded-xl bg-card border border-border/60 shadow-sm" role="tablist" aria-label="Período">
             {PERIODOS.map(p => (
               <button
                 key={p.value}
@@ -171,7 +177,7 @@ export function AdminDashboard({ onAbrirEquipe }: { onAbrirEquipe?: () => void }
                 {p.label}
               </button>
             ))}
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -182,7 +188,7 @@ export function AdminDashboard({ onAbrirEquipe }: { onAbrirEquipe?: () => void }
           cor="primary"
           titulo="Internações"
           valor={indicadores.total}
-          detalhe={selecionada ? `${pct(indicadores.total, totalPeriodo)}% do período` : periodo === "tudo" ? "registros carregados" : `nos últimos ${rotuloPeriodo}`}
+          detalhe={selecionada ? `${pct(indicadores.total, totalPeriodo)}% do período` : !periodoGlobal && periodo === "tudo" ? "registros carregados" : periodoGlobal ? rotuloPeriodo : `nos últimos ${rotuloPeriodo}`}
         />
         <Indicador
           icone={Baby}
