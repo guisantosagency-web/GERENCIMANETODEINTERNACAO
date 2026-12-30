@@ -76,7 +76,7 @@ function LoginForm() {
       )}
       <FundoGrafico />
       {/* FORMULÁRIO */}
-      <div className="relative w-full max-w-[440px] rounded-3xl bg-white p-7 sm:p-10 shadow-xl shadow-black/10 flex flex-col justify-center lg:min-h-[min(720px,80vh)]">
+      <div className="relative w-full max-w-[440px] rounded-3xl bg-white p-7 pb-14 sm:p-10 sm:pb-14 shadow-xl shadow-black/10 flex flex-col justify-center lg:min-h-[min(720px,80vh)]">
         <div className="w-full animate-in fade-in slide-in-from-bottom-4 duration-700">
           <div className="flex justify-center mb-8 lg:mb-12">
             <img src="/images/hto-20nova.png" alt="Hospital de Traumatologia e Ortopedia — Caxias" className="h-24 lg:h-36 w-auto object-contain" />
@@ -129,8 +129,8 @@ function LoginForm() {
             </Button>
           </form>
         </div>
+        <p className="absolute bottom-5 inset-x-4 text-center text-[11px] text-slate-500 font-medium">Desenvolvido por Guilherme Santos - Avero Agency</p>
       </div>
-      <p className="absolute bottom-4 inset-x-0 text-center text-[11px] text-slate-500 font-medium">Desenvolvido por Guilherme Santos - Avero Agency</p>
     </div>
   )
 }
