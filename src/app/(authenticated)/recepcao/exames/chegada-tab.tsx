@@ -1,18 +1,19 @@
 "use client"
 
+import { Cartao, Pilula, BuscaPilula, LISTA_NO_CARTAO } from "./blocos"
 import { useState, useEffect, useMemo, useRef } from "react"
 import { ehPacienteTeste, semPacienteTeste } from "@/lib/paciente-teste"
 import { maskCNS, soDigitos } from "@/lib/mascaras"
 import { createBrowserClient } from "@supabase/ssr"
 import { 
-  Users, Clock, Loader2, 
-  Search, ChevronRight, X, 
-  CheckSquare, Plus, Trash2, AlertTriangle, Zap, ChevronLeft, CheckCircle2, ClipboardList
+  Loader2,
+  Search, ChevronRight, X,
+  CheckSquare, Check, Plus, Trash2, AlertTriangle, ChevronLeft
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
+import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { format, parseISO, differenceInYears, addDays } from "date-fns"
 import { ptBR } from "date-fns/locale"
 import { searchMasterPatients, upsertMasterPatient } from "@/lib/patient-search"
@@ -20,6 +21,14 @@ import { useAuth } from "@/lib/auth-context"
 
 import { avisar } from "@/lib/feedback"
 import { cn } from "@/lib/utils"
+import { FOCO } from "@/components/central-dashboards/ui"
+import { CabecalhoPagina, ICONES, POPUP } from "@/components/pagina"
+import { Listagem, BotaoOcupado } from "@/components/listagem"
+const CAMPO = "h-10 bg-card border-input rounded-lg text-sm text-foreground"
+const ROTULO = "text-sm font-medium text-secondary-foreground"
+const BOTAO_ICONE = cn("h-10 w-10 shrink-0 grid place-items-center rounded-full border border-input bg-card hover:bg-muted disabled:opacity-60 transition-colors duration-150", FOCO)
+const SELECT = cn("h-10 w-full min-w-0 bg-card border border-input rounded-lg px-3 text-sm text-foreground", FOCO)
+const chip = (ativo: boolean) => cn("min-h-9 py-1 px-3 rounded-lg border text-sm inline-flex items-center gap-2 text-left transition-colors duration-150", FOCO, ativo ? "bg-brand-soft border-primary text-brand-strong font-semibold" : "bg-card border-input text-secondary-foreground hover:bg-muted")
 // ---------- Types ----------
 type ExamItem = { id: string; procedure_name: string; exam_type: string }
 
@@ -36,6 +45,11 @@ export default function ChegadaTab() {
   const [selectedDate, setSelectedDate] = useState(format(new Date(), 'yyyy-MM-dd'))
   const [chegaram, setChegaram] = useState(0)          // pacientes do dia que já passaram pela recepção
   const [filtroProc, setFiltroProc] = useState<string | null>(null)
+
+  const [erroCarga, setErroCarga] = useState(false)
+  const [tentouChegada, setTentouChegada] = useState(false)
+  const [tentouEncaixe, setTentouEncaixe] = useState(false)
+  const [buscando, setBuscando] = useState(false)
 
   // Encaixe state
   const [showEncaixe, setShowEncaixe] = useState(false)
@@ -55,6 +69,7 @@ export default function ChegadaTab() {
   const [slotWarnings, setSlotWarnings] = useState<Record<string, string>>({})
   const [isSubmittingEncaixe, setIsSubmittingEncaixe] = useState(false)
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+  const cadastroEscolhido = useRef(false)
 
   // Arrival protocol state
   const [formData, setFormData] = useState<any>({
@@ -78,6 +93,8 @@ export default function ChegadaTab() {
   ), [])
 
   useEffect(() => {
+    setAppointments([])
+    setChegaram(0)
     loadData()
     loadConfig()
   }, [selectedDate])
@@ -95,15 +112,14 @@ export default function ChegadaTab() {
       return acc
     }, {})
     setDynamicTypes(typeMap)
-    if (procedures.length > 0) {
-      setEncaixeExams([{ id: "1", procedure_name: procedures[0], exam_type: typeMap[procedures[0]]?.[0] || "" }])
-    }
+    setEncaixeExams([{ id: "1", procedure_name: "", exam_type: "" }])
   }
 
   async function loadData() {
     try {
       setLoading(true)
-      const { data: appts } = await supabase
+      setErroCarga(false)
+      const { data: appts, error } = await supabase
         .from("exam_appointments")
         .select("*")
         .eq("status", "agendado")
@@ -124,6 +140,7 @@ export default function ChegadaTab() {
       }, [])
 
       setAppointments(grouped)
+      if (error) setErroCarga(true)
 
       const { data: jaChegaram } = await supabase
         .from("exam_appointments")
@@ -131,6 +148,9 @@ export default function ChegadaTab() {
         .eq("exam_date", selectedDate)
         .in("status", ["presente", "realizando", "finalizado"])
       setChegaram(new Set(semPacienteTeste(jaChegaram || []).map((r: any) => r.patient_name)).size)
+    } catch (err) {
+      console.error(err)
+      setErroCarga(true)
     } finally {
       setLoading(false)
     }
@@ -144,6 +164,7 @@ export default function ChegadaTab() {
 
   const handleSelectAppt = (appt: any) => {
     setSelectedAppt(appt)
+    setTentouChegada(false)
     setConfirmedIds(appt.ids || [])
     setFormData({
       patient_name: appt.patient_name,
@@ -175,11 +196,12 @@ export default function ChegadaTab() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    // Validate SISREG key if required
-    if (isProtocoloSisreg && !formData.clave_sisreg.trim()) {
-      avisar("Chave SISREG é obrigatória quando a unidade de origem é SISREG.")
-      return
-    }
+    // Validações exibidas junto aos campos
+    if (isLoading) return
+    setTentouChegada(true)
+    if (confirmedIds.length === 0) return
+    if (isProtocoloSisreg && !formData.clave_sisreg.trim()) return
+    if (formData.origin_id === "NOVO" && !formData.new_origin_name.trim()) return
     setIsLoading(true)
     try {
       let finalOriginId = formData.origin_id
@@ -190,7 +212,7 @@ export default function ChegadaTab() {
       }
 
       const cleanCPF = formData.cpf.replace(/\D/g, "")
-      await supabase.from("exam_appointments").update({
+      const { error: erroChegada } = await supabase.from("exam_appointments").update({
         status: 'presente',
         arrival_time: new Date().toISOString(),
         origin_id: finalOriginId,
@@ -211,9 +233,10 @@ export default function ChegadaTab() {
         origem_cadastro: 'reception_arrival'
       })
 
+      if (erroChegada) { avisar("Erro ao confirmar a chegada.", "erro"); return }
       setSelectedAppt(null)
       loadData()
-      avisar("Chegada confirmada!")
+      avisar(`Chegada de ${selectedAppt.patient_name} confirmada!`, "sucesso")
     } catch (err) {
       console.error(err)
       avisar("Erro ao confirmar")
@@ -224,21 +247,25 @@ export default function ChegadaTab() {
 
   const handleEncaixeSearch = async (val: string) => {
     setEncaixeSearch(val)
-    setEncaixeForm(prev => ({ ...prev, patient_name: val }))
+    const limpar = cadastroEscolhido.current
+    cadastroEscolhido.current = false
+    setEncaixeForm(prev => ({ ...prev, patient_name: val, ...(limpar ? { cpf: "", sus: "", birth_date: "" } : {}) }))
     
     if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current)
 
     if (val.length < 3) { setEncaixeResults([]); return }
 
     searchTimeoutRef.current = setTimeout(async () => {
+      setBuscando(true)
       try {
         const results = await searchMasterPatients(val)
         setEncaixeResults(results)
-      } catch { }
+      } catch { } finally { setBuscando(false) }
     }, 400)
   }
 
   const handleEncaixeSelectPatient = (p: any) => {
+    cadastroEscolhido.current = true
     setEncaixeForm(prev => ({
       ...prev,
       patient_name: (p.full_name || p.paciente || "").toUpperCase(),
@@ -275,9 +302,9 @@ export default function ChegadaTab() {
         setSlotWarnings(prev => ({
           ...prev,
           [examId]: available <= 0 
-            ? `⚠️ VAGAS ESGOTADAS (${data.total_slots}/${data.total_slots})` 
+            ? `Vagas esgotadas (${data.total_slots}/${data.total_slots})` 
             : available <= 2 
-              ? `⚡ Atenção: apenas ${available} vaga(s)` 
+              ? `Atenção: apenas ${available} vaga(s)` 
               : ""
         }))
       } else {
@@ -290,12 +317,7 @@ export default function ChegadaTab() {
 
   const addEncaixeExam = () => {
     const newId = Date.now().toString()
-    const defaultProc = dynamicProcedures[0] || ""
-    setEncaixeExams(prev => [...prev, { 
-      id: newId, 
-      procedure_name: defaultProc, 
-      exam_type: dynamicTypes[defaultProc]?.[0] || "" 
-    }])
+    setEncaixeExams(prev => [...prev, { id: newId, procedure_name: "", exam_type: "" }])
   }
 
   const removeEncaixeExam = (id: string) => {
@@ -318,10 +340,12 @@ export default function ChegadaTab() {
 
   const handleSubmitEncaixe = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (isEncaixeSisreg && !encaixeForm.chave_sisreg.trim()) {
-      avisar("Chave SISREG é obrigatória quando a unidade de origem é SISREG.")
-      return
-    }
+    if (isSubmittingEncaixe) return
+    setTentouEncaixe(true)
+    setTimeout(() => document.querySelector<HTMLElement>('#encaixe-form [aria-invalid="true"]')?.focus(), 0)
+    if (!encaixeForm.patient_name.trim() || encaixeExams.some(x => !x.procedure_name)) return
+    if (isEncaixeSisreg && !encaixeForm.chave_sisreg.trim()) return
+    if (encaixeForm.origin_id === "NOVO" && !encaixeForm.new_origin_name.trim()) return
     setIsSubmittingEncaixe(true)
     try {
       let finalOriginId = encaixeForm.origin_id
@@ -366,10 +390,12 @@ export default function ChegadaTab() {
       })
 
       setShowEncaixe(false)
-      const defaultProc = dynamicProcedures[0] || ""
+      cadastroEscolhido.current = false
       setEncaixeForm({ patient_name: "", cpf: "", sus: "", birth_date: "", priority: "Sem Prioridade", origin_id: "", chave_sisreg: "", new_origin_name: "" })
-      setEncaixeExams([{ id: "1", procedure_name: defaultProc, exam_type: dynamicTypes[defaultProc]?.[0] || "" }])
+      setEncaixeExams([{ id: "1", procedure_name: "", exam_type: "" }])
       setSlotWarnings({})
+      setTentouEncaixe(false)
+      loadData()
       avisar(`Encaixe registrado: ${inserts.length} procedimento(s).`)
     } catch (err) {
       console.error(err)
@@ -401,410 +427,347 @@ export default function ChegadaTab() {
 
   const irDia = (n: number) => setSelectedDate(format(addDays(parseISO(selectedDate), n), 'yyyy-MM-dd'))
 
-  // Agrupa por horário do exame: "08:00" → pacientes
-  const porHorario = useMemo(() => {
-    const m = new Map<string, any[]>()
-    filteredAppointments.forEach(a => {
-      const h = String(a.exam_time || "--:--").slice(0, 5)
-      m.set(h, [...(m.get(h) || []), a])
-    })
-    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b))
-  }, [filteredAppointments])
-
   const calculatedAge = formData.birth_date ? differenceInYears(new Date(), parseISO(formData.birth_date)) : "--"
 
-  if (loading) return <div className="h-96 flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-teal-500" /></div>
+  const aguardando = appointments.filter(a => !ehPacienteTeste(a.patient_name, a.cpf)).length
+  const proximo = filteredAppointments[0]
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-500">
-      {/* RESUMO DO DIA */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        {[
-          { r: "Aguardando chegada", n: appointments.filter(a => !ehPacienteTeste(a.patient_name, a.cpf)).length, d: "ainda não passaram pela recepção", icon: Clock, cor: "bg-amber-50 text-amber-600 border-amber-100" },
-          { r: "Já chegaram", n: chegaram, d: "recepção concluída", icon: CheckCircle2, cor: "bg-emerald-50 text-emerald-600 border-emerald-100" },
-          { r: "Total do dia", n: appointments.filter(a => !ehPacienteTeste(a.patient_name, a.cpf)).length + chegaram, d: "pacientes agendados", icon: ClipboardList, cor: "bg-blue-50 text-blue-600 border-blue-100" },
-        ].map(c => (
-          <div key={c.r} className="bg-white rounded-3xl p-5 border border-slate-200/70 shadow-sm flex items-center gap-4">
-            <span className={cn("h-12 w-12 rounded-2xl border grid place-items-center shrink-0", c.cor)}><c.icon className="h-6 w-6" /></span>
-            <div>
-              <p className="text-3xl font-bold text-slate-800 tabular-nums leading-none">{c.n}</p>
-              <p className="text-sm font-semibold text-slate-600 mt-1">{c.r}</p>
-              <p className="text-xs text-slate-400">{c.d}</p>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* BARRA */}
-      <div className="bg-white rounded-2xl p-4 md:p-5 border border-slate-100 shadow-sm space-y-4">
-        <div className="flex flex-col xl:flex-row xl:items-center gap-3">
-          <div className="flex items-center gap-3 xl:pr-4 xl:border-r xl:border-slate-100 shrink-0">
-            <div className="h-11 w-11 rounded-xl bg-teal-50 text-teal-600 border border-teal-100 grid place-items-center"><Users className="h-5 w-5" /></div>
-            <div>
-              <h2 className="text-base font-bold text-slate-800 leading-tight">Recepção / Chegada</h2>
-              <p className="text-[11px] text-slate-400 font-medium capitalize">{format(parseISO(selectedDate), "EEEE, dd 'de' MMMM", { locale: ptBR })}</p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 flex-1">
-            <div className="flex items-center gap-1.5">
-              <button type="button" onClick={() => irDia(-1)} aria-label="Dia anterior" className="h-11 w-10 grid place-items-center rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-50"><ChevronLeft className="h-4 w-4" /></button>
-              <input type="date" value={selectedDate} onChange={e => e.target.value && setSelectedDate(e.target.value)} className="h-11 bg-white border border-slate-300 rounded-xl px-3 text-xs font-bold text-slate-800 outline-none focus:border-teal-500 focus:ring-4 focus:ring-teal-500/15" />
-              <button type="button" onClick={() => irDia(1)} aria-label="Próximo dia" className="h-11 w-10 grid place-items-center rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-50"><ChevronRight className="h-4 w-4" /></button>
-              <button type="button" onClick={() => setSelectedDate(format(new Date(), 'yyyy-MM-dd'))} className="h-11 px-3 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50">Hoje</button>
-            </div>
-            <div className="relative flex-1 min-w-[220px]">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <Input
-                placeholder="Buscar por nome, CPF ou cartão SUS"
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                className="h-11 pl-10 pr-9 !bg-white border-slate-300 rounded-xl text-sm font-semibold text-slate-800 shadow-sm focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15"
-              />
-              {searchTerm && <button type="button" onClick={() => setSearchTerm("")} aria-label="Limpar busca" className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"><X className="h-4 w-4" /></button>}
-            </div>
-            <Button
-              onClick={() => setShowEncaixe(true)}
-              className="h-11 px-5 bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-bold text-xs gap-2 shadow-sm"
-            >
-              <Plus className="h-4 w-4" />
-              Encaixe
-            </Button>
-          </div>
-        </div>
-
-        {procsDoDia.length > 1 && (
-          <div className="flex flex-wrap gap-2">
-            <button onClick={() => setFiltroProc(null)} aria-pressed={!filtroProc}
-              className={cn("h-9 pl-3.5 pr-2.5 rounded-xl text-xs font-bold border inline-flex items-center gap-2.5 transition-all", !filtroProc ? "bg-slate-800 border-slate-800 text-white shadow-sm" : "bg-white border-slate-200 text-slate-600 hover:border-slate-300")}>
-              Todos os exames
-              <span className={cn("min-w-5 h-5 px-1.5 rounded-lg grid place-items-center text-[10px] tabular-nums", !filtroProc ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600")}>{appointments.length}</span>
-            </button>
-            {procsDoDia.map(([nome, n]) => {
-              const ativo = filtroProc === nome
-              return (
-                <button key={nome} onClick={() => setFiltroProc(ativo ? null : nome)} aria-pressed={ativo}
-                  className={cn("h-9 pl-3.5 pr-2.5 rounded-xl text-xs font-bold border inline-flex items-center gap-2.5 transition-all uppercase", ativo ? "bg-slate-800 border-slate-800 text-white shadow-sm" : "bg-white border-slate-200 text-slate-600 hover:border-slate-300")}>
-                  {nome}
-                  <span className={cn("min-w-5 h-5 px-1.5 rounded-lg grid place-items-center text-[10px] tabular-nums", ativo ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600")}>{n}</span>
+    <div className="space-y-4 animate-in fade-in duration-150">
+      <CabecalhoPagina
+        icon={ICONES.chegada}
+        titulo="Recepção / Chegada"
+        descricao={<span className="block first-letter:uppercase">{format(parseISO(selectedDate), "EEEE, dd 'de' MMMM", { locale: ptBR })}</span>}
+        meio={
+          <div className="flex flex-wrap items-center gap-2 xl:justify-end">
+            {proximo && (
+              <div className="min-w-0 flex-1 basis-64 max-w-md flex items-center gap-3 rounded-full bg-brand-strong text-white py-1 pl-4 pr-1">
+                <span className="text-lg font-semibold tabular-nums">{String(proximo.exam_time || "--:--").slice(0, 5)}</span>
+                <span className="min-w-0 flex-1" title={`${proximo.patient_name} — ${proximo.raw_appointments.map((r: any) => r.procedure_name).join(", ")}`}>
+                  <span className="block truncate text-sm font-semibold leading-tight">{proximo.patient_name}</span>
+                  <span className="block truncate text-xs text-white/85">Próximo · {proximo.raw_appointments.map((r: any) => r.procedure_name).join(", ")}</span>
+                </span>
+                <button type="button" onClick={() => handleSelectAppt(proximo)} aria-label={`Registrar chegada de ${proximo.patient_name}`} title="Registrar chegada" className={cn("h-10 w-10 shrink-0 grid place-items-center rounded-full bg-white text-primary", FOCO)}>
+                  <ICONES.chegada aria-hidden className="h-5 w-5" />
                 </button>
-              )
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* PATIENT LIST */}
-      {filteredAppointments.length === 0 ? (
-        <div className="bg-white rounded-2xl py-24 text-center border border-slate-100 shadow-sm">
-          <div className="flex flex-col items-center gap-4">
-            <div className="p-6 bg-slate-50 rounded-2xl border border-slate-200"><Clock className="h-10 w-10 text-slate-300" /></div>
-            <p className="text-sm font-bold text-slate-600">{appointments.length > 0 ? "Nenhum paciente neste filtro" : chegaram > 0 ? "Todos os pacientes do dia já chegaram" : "Nenhum agendamento para esta data"}</p>
-          </div>
-        </div>
-      ) : (
-        <div className="bg-white rounded-3xl overflow-hidden border border-slate-200/70 shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm min-w-[760px]">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                  <th className="py-3.5 pl-6 pr-4 w-24">Horário</th>
-                  <th className="py-3.5 px-4">Paciente</th>
-                  <th className="py-3.5 px-4 w-28">Idade</th>
-                  <th className="py-3.5 px-4">Município</th>
-                  <th className="py-3.5 px-4">Exames</th>
-                  <th className="py-3.5 pl-4 pr-6 w-44 text-right">Ação</th>
-                </tr>
-              </thead>
-              {porHorario.map(([hora, lista]) => (
-                <tbody key={hora} className="divide-y divide-slate-100">
-                  <tr className="bg-teal-50/60 border-y border-teal-100">
-                    <td colSpan={6} className="py-2 pl-6 pr-6">
-                      <span className="inline-flex items-center gap-2 text-xs font-bold text-teal-700 tabular-nums">
-                        <Clock className="h-3.5 w-3.5" /> {hora}
-                        <span className="font-semibold text-teal-600/80">· {lista.length} {lista.length === 1 ? "paciente" : "pacientes"}</span>
-                      </span>
-                    </td>
-                  </tr>
-                  {lista.map(appt => {
-                    const ativo = selectedAppt?.patient_name === appt.patient_name && selectedAppt?.exam_time === appt.exam_time
-                    const anos = appt.birth_date ? differenceInYears(new Date(), parseISO(appt.birth_date)) : null
-                    const prio = appt.priority && appt.priority !== "Sem Prioridade"
-                    return (
-                      <tr
-                        key={`${appt.patient_name}-${appt.exam_time}`}
-                        onClick={() => handleSelectAppt(appt)}
-                        className={cn("group cursor-pointer transition-colors hover:bg-teal-50/40", ativo && "bg-teal-50/70")}
-                      >
-                        <td className="py-3.5 pl-6 pr-4 text-xs font-bold text-slate-500 tabular-nums">{String(appt.exam_time || "--:--").slice(0, 5)}</td>
-                        <td className="py-3.5 px-4">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="min-w-0">
-                              <p className="truncate text-[13px] font-bold text-slate-800 uppercase tracking-tight">{appt.patient_name}</p>
-                              {prio && <span className="mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-orange-500 text-white text-[10px] font-bold"><Zap className="h-3 w-3" />{appt.priority}</span>}
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 whitespace-nowrap">{anos !== null ? `${anos} anos` : <span className="text-slate-300">—</span>}</td>
-                        <td className="py-3.5 px-4 text-xs font-medium text-slate-600 uppercase">{appt.municipio || <span className="text-slate-300">—</span>}</td>
-                        <td className="py-3.5 px-4">
-                          <div className="flex flex-wrap gap-1.5">
-                            {appt.raw_appointments.map((r: any) => (
-                              <span key={r.id} className="px-2 py-0.5 rounded-lg bg-slate-100 text-[10px] font-bold uppercase text-slate-600 whitespace-nowrap">
-                                {r.procedure_name}{r.exam_type ? <span className="text-slate-400"> · {r.exam_type}</span> : null}
-                              </span>
-                            ))}
-                          </div>
-                        </td>
-                        <td className="py-3.5 pl-4 pr-6 text-right">
-                          <span className="inline-flex h-9 px-3.5 rounded-xl text-[11px] font-bold text-teal-700 bg-teal-50 border border-teal-100 items-center gap-1.5 group-hover:bg-teal-500 group-hover:text-white group-hover:border-teal-500 transition-colors whitespace-nowrap">
-                            Registrar chegada <ChevronRight className="h-3.5 w-3.5" />
-                          </span>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              ))}
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* ============ SLIDE-IN ARRIVAL PROTOCOL ============ */}
-      <Sheet open={!!selectedAppt} onOpenChange={open => !open && setSelectedAppt(null)}>
-        <SheetContent side="right" className="w-[500px] sm:max-w-[540px] p-0 border-l border-slate-200 bg-slate-50 flex flex-col shadow-xl overflow-hidden">
-          <SheetTitle className="sr-only">Detalhes do paciente</SheetTitle>
-          <SheetDescription className="sr-only">Detalhes do paciente na fila de exames</SheetDescription>
-          <div className="p-6 bg-teal-500 text-white shrink-0">
-            <div className="flex items-center justify-between mb-3">
-              <div className="h-9 w-9 bg-white/20 rounded-xl flex items-center justify-center">
-                <CheckSquare className="h-5 w-5" />
               </div>
-              <button onClick={() => setSelectedAppt(null)} className="h-9 w-9 bg-white/10 hover:bg-white/20 rounded-xl flex items-center justify-center transition-colors">
-                <X className="h-5 w-5" />
-              </button>
+            )}
+            {[
+              { rotulo: "Aguardando", valor: loading && !appointments.length ? "..." : aguardando, detalhe: "ainda não passaram pela recepção" },
+              { rotulo: "Chegaram", valor: chegaram, detalhe: "recepção concluída" },
+              { rotulo: "Total", valor: aguardando + chegaram, detalhe: "pacientes agendados no dia" },
+            ].map(n => (
+              <span key={n.rotulo} title={n.detalhe} className="h-10 inline-flex items-center gap-2 rounded-full border border-border/60 bg-card px-3 text-sm text-muted-foreground">
+                <b className="text-lg font-semibold tabular-nums text-foreground">{n.valor}</b>{n.rotulo}
+              </span>
+            ))}
+          </div>
+        }
+        acoes={
+          <Button onClick={() => setShowEncaixe(true)} className="h-10 gap-2">
+            <Plus className="h-4 w-4" />
+            Encaixe
+          </Button>
+        }
+      />
+
+      {/* LISTA DE PACIENTES, por horário: data, busca e exames no cabeçalho */}
+      <Cartao icon={ICONES.fila} titulo="Aguardando chegada"
+        acoes={<>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button type="button" onClick={() => irDia(-1)} aria-label="Dia anterior" className={BOTAO_ICONE}><ChevronLeft aria-hidden className="h-4 w-4" /></button>
+            <input type="date" aria-label="Data" value={selectedDate} onChange={e => e.target.value && setSelectedDate(e.target.value)} className={cn("h-10 bg-card border border-input rounded-full px-3 text-sm text-foreground", FOCO)} />
+            <button type="button" onClick={() => irDia(1)} aria-label="Próximo dia" className={BOTAO_ICONE}><ChevronRight aria-hidden className="h-4 w-4" /></button>
+            <Button type="button" variant="outline" onClick={() => setSelectedDate(format(new Date(), 'yyyy-MM-dd'))} className="h-10">Hoje</Button>
+          </div>
+          <BuscaPilula rotulo="Buscar paciente" placeholder="Nome, CPF ou cartão SUS" valor={searchTerm} onChange={setSearchTerm} className="md:max-w-xs" />
+        </>}
+        filtros={procsDoDia.length > 1 ? <>
+          <Pilula ativa={!filtroProc} onClick={() => setFiltroProc(null)}>Todos os exames <span className="tabular-nums">{appointments.length}</span></Pilula>
+          {procsDoDia.map(([nome, n]) => (
+            <Pilula key={nome} ativa={filtroProc === nome} onClick={() => setFiltroProc(filtroProc === nome ? null : nome)}>{nome} <span className="tabular-nums">{n}</span></Pilula>
+          ))}
+        </> : undefined}>
+          <Listagem<any>
+            className={LISTA_NO_CARTAO}
+            rotulo="Pacientes aguardando chegada"
+            itens={filteredAppointments}
+            chave={a => `${a.patient_name}-${a.exam_time}`}
+            nome={a => a.patient_name}
+            meta={a => [a.birth_date && `${differenceInYears(new Date(), parseISO(a.birth_date))} anos`, a.municipio].filter(Boolean).join(" · ")}
+            ordenarPorNome
+            colunas={[
+              { id: "horario", titulo: "Horário", valor: a => String(a.exam_time || "--:--").slice(0, 5), celula: a => <span className="text-base font-semibold">{String(a.exam_time || "--:--").slice(0, 5)}</span> },
+              { id: "exames", titulo: "Exames", className: "col-span-2", celula: a => (
+                <span className="flex flex-wrap gap-1.5">
+                  {a.raw_appointments.map((r: any) => (
+                    <span key={r.id} className="px-2 py-0.5 rounded-md bg-muted text-xs font-medium text-secondary-foreground">
+                      {r.procedure_name}{r.exam_type ? <span className="text-muted-foreground"> · {r.exam_type}</span> : null}
+                    </span>
+                  ))}
+                </span>
+              ) },
+            ]}
+            status={a => a.priority && a.priority !== "Sem Prioridade" ? { rotulo: a.priority, tom: "atencao" } : { rotulo: "Agendado", tom: "info" }}
+            acoesExtras={a => (
+              <Button type="button" variant="outline" size="sm" onClick={() => handleSelectAppt(a)} aria-label={`Registrar chegada de ${a.patient_name}`} className="h-11 gap-1.5 @2xl:h-9">
+                Registrar chegada <ChevronRight aria-hidden className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            onAbrir={handleSelectAppt}
+            selecionado={selectedAppt ? `${selectedAppt.patient_name}-${selectedAppt.exam_time}` : null}
+            porPagina={25}
+            chaveFiltro={`${selectedDate}|${searchTerm}|${filtroProc}`}
+            carregando={loading}
+            erro={erroCarga}
+            onTentarNovamente={loadData}
+            vazio={{
+              icon: ICONES.horario,
+              titulo: appointments.length > 0 ? "Nenhum paciente neste filtro" : chegaram > 0 ? "Todos os pacientes do dia já chegaram" : "Nenhum agendamento para esta data",
+              filtros: appointments.length > 0 ? [...(filtroProc ? [`Exame: ${filtroProc}`] : []), ...(searchTerm ? [`Busca: ${searchTerm}`] : [])] : [],
+              acao: appointments.length > 0 ? { rotulo: "Limpar filtros", onClick: () => { setFiltroProc(null); setSearchTerm("") } } : undefined,
+            }}
+          />
+      </Cartao>
+
+      {/* ============ PROTOCOLO DE ENTRADA ============ */}
+      <Sheet open={!!selectedAppt} onOpenChange={open => !open && !isLoading && setSelectedAppt(null)}>
+        <SheetContent side="right" className={POPUP}>
+          <SheetTitle className="sr-only">Protocolo de entrada</SheetTitle>
+          <SheetDescription className="sr-only">Detalhes do paciente na fila de exames</SheetDescription>
+          <div className="py-3 border-b shrink-0 flex items-center gap-4">
+            <div className="min-w-0">
+              <h3 className="flex items-center gap-2 text-xl font-semibold text-foreground"><CheckSquare aria-hidden className="h-5 w-5 text-muted-foreground" />Protocolo de entrada</h3>
+              <p className="text-sm text-muted-foreground mt-0.5 break-words">{selectedAppt?.patient_name}</p>
             </div>
-            <h3 className="text-xl font-bold uppercase tracking-tight">Protocolo de Entrada</h3>
-            <p className="text-teal-100 text-[10px] font-bold uppercase tracking-wider mt-0.5">{selectedAppt?.patient_name}</p>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-6 space-y-5">
-            <form id="arrival-form" onSubmit={handleSubmit} className="space-y-5">
+          <div className="min-h-0 overflow-y-auto py-3">
+            <form id="arrival-form" noValidate onSubmit={handleSubmit} className="space-y-3 rounded-2xl border border-border/60 bg-card p-4">
+              <section className="space-y-2">
               {/* Exames confirmados */}
               <div className="space-y-2">
-                <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">Exames Confirmados</Label>
+                <h4 className="text-base font-semibold text-foreground">Exames confirmados</h4>
                 {(selectedAppt?.raw_appointments || []).map((exam: any) => {
                   const isConfirmed = confirmedIds.includes(exam.id)
                   return (
                     <button
                       key={exam.id}
                       type="button"
+                      aria-pressed={isConfirmed}
                       onClick={() => setConfirmedIds(prev => prev.includes(exam.id) ? prev.filter(i => i !== exam.id) : [...prev, exam.id])}
-                      className={`w-full flex items-center justify-between p-4 rounded-xl border-2 transition-all text-left ${isConfirmed ? 'bg-teal-50 border-teal-400' : 'bg-white border-slate-200 opacity-60 hover:opacity-100'}`}
+                      className={cn("w-full flex items-center justify-between gap-3 p-3 rounded-lg border transition-colors duration-150 text-left", FOCO, isConfirmed ? "bg-brand-soft border-primary" : "bg-card border-input hover:bg-muted")}
                     >
-                      <div className="flex flex-col">
-                        <span className="text-xs font-bold text-slate-800 uppercase">{exam.procedure_name}</span>
-                        <span className="text-[9px] font-bold text-slate-500 uppercase">{exam.exam_type}</span>
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-sm font-semibold text-foreground">{exam.procedure_name}</span>
+                        <span className="text-xs text-muted-foreground">{exam.exam_type}</span>
                       </div>
-                      <div className={`h-5 w-5 rounded-md border-2 flex items-center justify-center shrink-0 ${isConfirmed ? 'bg-teal-500 border-teal-500' : 'border-slate-300'}`}>
-                        {isConfirmed && <CheckSquare className="h-3 w-3 text-white" />}
+                      <div className="flex items-center gap-2 shrink-0 text-xs text-secondary-foreground">
+                        {isConfirmed ? "Confirmado" : "Fora"}
+                        <span aria-hidden className={cn("h-5 w-5 rounded border flex items-center justify-center", isConfirmed ? "bg-primary border-primary text-primary-foreground" : "border-input")}>
+                          {isConfirmed && <Check className="h-3 w-3" />}
+                        </span>
                       </div>
                     </button>
                   )
                 })}
+                {confirmedIds.length === 0 && <p role="alert" className="text-sm font-medium text-destructive">Marque ao menos um exame para confirmar a chegada.</p>}
               </div>
+              </section>
 
-              {/* Dados do paciente */}
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">Nascimento</Label>
-                  <Input type="date" value={formData.birth_date} onChange={e => setFormData((p: any) => ({ ...p, birth_date: e.target.value }))} className="h-11 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:border-teal-400 outline-none" />
-                </div>
-                <div className="space-y-1">
-                  <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">Idade</Label>
-                  <div className="h-11 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-center font-bold text-slate-600 text-xs uppercase">{calculatedAge} anos</div>
-                </div>
-              </div>
-
+              <section className="space-y-2 border-t pt-3">
+              <h4 className="text-base font-semibold text-foreground">Paciente</h4>
               {/* CPF + CNS */}
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">CPF <span className="text-slate-300">(opcional)</span></Label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className={ROTULO}>CPF <span className="font-normal text-muted-foreground">(opcional)</span></Label>
                   <Input
                     value={formData.cpf}
                     onChange={e => setFormData((p: any) => ({ ...p, cpf: maskCPF(e.target.value) }))}
                     placeholder="000.000.000-00"
-                    className="h-11 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 text-center focus:border-teal-400 outline-none"
+                    className={cn(CAMPO, "tabular-nums")}
                   />
                 </div>
-                <div className="space-y-1">
-                  <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">CNS / SUS <span className="text-slate-300">(opcional)</span></Label>
+                <div className="space-y-1.5">
+                  <Label className={ROTULO}>CNS / SUS <span className="font-normal text-muted-foreground">(opcional)</span></Label>
                   <Input
                     value={maskCNS(formData.sus)}
                     inputMode="numeric"
                     onChange={e => setFormData((p: any) => ({ ...p, sus: soDigitos(e.target.value).slice(0, 15) }))}
                     placeholder="000 0000 0000 0000"
-                    className="h-11 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 text-center focus:border-teal-400 outline-none"
+                    className={cn(CAMPO, "tabular-nums")}
                   />
                 </div>
               </div>
+              {/* Dados do paciente */}
+              <div className="grid grid-cols-[2fr_1fr] gap-3">
+                <div className="space-y-1.5">
+                  <Label className={ROTULO}>Nascimento</Label>
+                  <Input type="date" value={formData.birth_date} onChange={e => setFormData((p: any) => ({ ...p, birth_date: e.target.value }))} className={CAMPO} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className={ROTULO}>Idade</Label>
+                  <div className="h-10 bg-muted rounded-lg flex items-center justify-center text-sm font-semibold text-foreground">{calculatedAge} anos</div>
+                </div>
+              </div>
+              </section>
 
+              <section className="space-y-2 border-t pt-3">
+              <h4 className="text-base font-semibold text-foreground">Encaminhamento</h4>
+              <div className="grid sm:grid-cols-3 gap-3 items-start">
               {/* Prioridade */}
-              <div className="space-y-1">
-                <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">Prioridade</Label>
-                <select value={formData.priority} onChange={e => setFormData((p: any) => ({ ...p, priority: e.target.value }))} className="w-full h-11 bg-white border border-slate-200 rounded-xl px-4 font-bold uppercase text-xs text-slate-700 outline-none focus:border-teal-400">
-                  <option value="Sem Prioridade">NORMAL</option>
-                  <option value="Idoso (60+)">IDOSO 60+</option>
-                  <option value="Gestante">GESTANTE</option>
-                  <option value="Prioritário">PRIORITÁRIO</option>
+              <div className="space-y-1.5">
+                <Label className={ROTULO}>Prioridade</Label>
+                <select value={formData.priority} onChange={e => setFormData((p: any) => ({ ...p, priority: e.target.value }))} className={SELECT}>
+                  <option value="Sem Prioridade">Normal</option>
+                  <option value="Idoso (60+)">Idoso 60+</option>
+                  <option value="Gestante">Gestante</option>
+                  <option value="Prioritário">Prioritário</option>
                 </select>
               </div>
-
+              <div className="space-y-2">
               {/* Unidade de Origem */}
-              <div className="space-y-1">
-                <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">Unidade de Origem</Label>
-                <select value={formData.origin_id} onChange={e => setFormData((p: any) => ({ ...p, origin_id: e.target.value }))} className="w-full h-11 bg-white border border-slate-200 rounded-xl px-4 font-bold uppercase text-xs text-slate-700 outline-none focus:border-teal-400">
-                  <option value="">SELECIONAR...</option>
+              <div className="space-y-1.5">
+                <Label className={ROTULO}>Unidade de origem</Label>
+                <select value={formData.origin_id} onChange={e => setFormData((p: any) => ({ ...p, origin_id: e.target.value }))} className={SELECT}>
+                  <option value="">Selecionar...</option>
                   {origins.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
-                  <option value="NOVO">+ CADASTRAR NOVA</option>
+                  <option value="NOVO">+ Cadastrar nova</option>
                 </select>
               </div>
               {formData.origin_id === "NOVO" && (
-                <Input placeholder="NOME DA UNIDADE..." value={formData.new_origin_name} onChange={e => setFormData((p: any) => ({ ...p, new_origin_name: e.target.value.toUpperCase() }))} className="h-11 bg-orange-50 border-orange-200 rounded-xl text-xs font-bold text-slate-700 focus:border-orange-400 outline-none" />
+                <div className="space-y-1.5">
+                  <Label className={ROTULO}>Nome da nova unidade</Label>
+                  <Input aria-invalid={tentouChegada && !formData.new_origin_name.trim()} placeholder="Nome da unidade..." value={formData.new_origin_name} onChange={e => setFormData((p: any) => ({ ...p, new_origin_name: e.target.value.toUpperCase() }))} className={CAMPO} />
+                  {tentouChegada && !formData.new_origin_name.trim() && <p role="alert" className="text-sm font-medium text-destructive">Informe o nome da unidade.</p>}
+                </div>
               )}
-
+              </div>
               {/* Chave SISREG — obrigatória só se origem for SISREG */}
-              <div className="space-y-1">
-                <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">
-                  Chave SISREG {isProtocoloSisreg ? <span className="text-rose-500 ml-1">*obrigatória</span> : <span className="text-slate-300">(opcional)</span>}
+              <div className="space-y-1.5">
+                <Label className={ROTULO}>
+                  Chave SISREG {isProtocoloSisreg ? <span className="text-destructive">*obrigatória</span> : <span className="font-normal text-muted-foreground">(opcional)</span>}
                 </Label>
                 <Input
                   value={formData.clave_sisreg}
                   onChange={e => setFormData((p: any) => ({ ...p, clave_sisreg: e.target.value }))}
                   required={isProtocoloSisreg}
-                  placeholder={isProtocoloSisreg ? "OBRIGATÓRIO - APENAS NÚMEROS" : "APENAS NÚMEROS..."}
-                  className={`h-11 rounded-xl text-xs font-bold text-slate-700 outline-none ${isProtocoloSisreg ? 'bg-rose-50 border-rose-200 focus:border-rose-400' : 'bg-white border-slate-200 focus:border-teal-400'}`}
+                  placeholder={isProtocoloSisreg ? "Obrigatório, apenas números" : "Apenas números..."}
+                  aria-invalid={tentouChegada && isProtocoloSisreg && !formData.clave_sisreg.trim()}
+                  className={CAMPO}
                 />
+                {tentouChegada && isProtocoloSisreg && !formData.clave_sisreg.trim() && <p role="alert" className="text-sm font-medium text-destructive">Chave SISREG é obrigatória quando a unidade de origem é SISREG.</p>}
               </div>
+              </div>
+              </section>
             </form>
           </div>
 
-          <div className="p-6 border-t border-slate-100 bg-white shrink-0">
-            <Button form="arrival-form" type="submit" disabled={isLoading} className="w-full h-12 bg-teal-500 hover:bg-teal-600 text-white rounded-xl font-bold uppercase tracking-wider text-xs transition-all shadow-sm">
-              {isLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : "Confirmar Recebimento"}
-            </Button>
+          <div className="pb-3 shrink-0 flex flex-wrap justify-end gap-2">
+            <SheetClose asChild><Button type="button" variant="outline" className="h-10">Cancelar</Button></SheetClose>
+            <BotaoOcupado form="arrival-form" type="submit" ocupado={isLoading} textoOcupado="Confirmando..." className="h-10 min-w-64">
+              Confirmar recebimento
+            </BotaoOcupado>
           </div>
         </SheetContent>
       </Sheet>
 
-      {/* ============ ENCAIXE SHEET ============ */}
-      <Sheet open={showEncaixe} onOpenChange={setShowEncaixe}>
-        <SheetContent side="right" className="w-[500px] sm:max-w-[560px] p-0 border-l border-slate-200 bg-slate-50 flex flex-col shadow-xl overflow-hidden">
-          <SheetTitle className="sr-only">Registro de chegada</SheetTitle>
+      {/* ============ ENCAIXE ============ */}
+      <Sheet open={showEncaixe} onOpenChange={open => !isSubmittingEncaixe && setShowEncaixe(open)}>
+        <SheetContent side="right" className={POPUP}>
+          <SheetTitle className="sr-only">Registrar encaixe</SheetTitle>
           <SheetDescription className="sr-only">Registro de chegada na fila de exames</SheetDescription>
-          <div className="p-6 bg-orange-500 text-white shrink-0">
-            <div className="flex items-center justify-between mb-3">
-              <div className="h-9 w-9 bg-white/20 rounded-xl flex items-center justify-center">
-                <Plus className="h-5 w-5" />
-              </div>
-              <button onClick={() => setShowEncaixe(false)} className="h-9 w-9 bg-white/10 hover:bg-white/20 rounded-xl flex items-center justify-center transition-colors">
-                <X className="h-5 w-5" />
-              </button>
+          <div className="py-3 border-b shrink-0 flex items-center gap-4">
+            <div className="min-w-0">
+              <h3 className="flex items-center gap-2 text-xl font-semibold text-foreground"><Plus aria-hidden className="h-5 w-5 text-muted-foreground" />Registrar encaixe</h3>
+              <p className="text-sm text-muted-foreground mt-0.5">Paciente fora de horário · {String(selectedDate).split("-").reverse().join("/")}</p>
             </div>
-            <h3 className="text-xl font-bold uppercase tracking-tight">Registrar Encaixe</h3>
-            <p className="text-orange-100 text-[10px] font-bold uppercase tracking-wider mt-0.5">Paciente fora de horário — {selectedDate}</p>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-6 space-y-5">
-            <form id="encaixe-form" onSubmit={handleSubmitEncaixe} className="space-y-5">
+          <div className="min-h-0 overflow-y-auto py-3">
+            <form id="encaixe-form" noValidate onSubmit={handleSubmitEncaixe} className="space-y-3 rounded-2xl border border-border/60 bg-card p-4">
+              <section className="space-y-2">
+              <h4 className="text-base font-semibold text-foreground">Paciente</h4>
               {/* Busca do paciente */}
-              <div className="space-y-1 relative">
-                <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">Nome do Paciente <span className="text-rose-500">*</span></Label>
+              <div className="space-y-1.5 relative">
+                <Label className={ROTULO}>Nome do paciente <span className="text-destructive">*</span></Label>
                 <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                  <Search aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
                     required
                     autoComplete="off"
-                    placeholder="BUSCAR OU DIGITAR NOME..."
+                    placeholder="Buscar ou digitar nome..."
                     value={encaixeForm.patient_name}
                     onChange={e => handleEncaixeSearch(e.target.value)}
-                    className="h-11 pl-10 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:border-orange-400 outline-none"
+                    aria-invalid={tentouEncaixe && !encaixeForm.patient_name.trim()}
+                    className={cn(CAMPO, "pl-10 pr-9")}
                   />
+                  {buscando && <Loader2 aria-label="Buscando cadastro" className="absolute right-3 top-3 h-4 w-4 animate-spin text-muted-foreground" />}
                 </div>
+                {tentouEncaixe && !encaixeForm.patient_name.trim() && <p role="alert" className="text-sm font-medium text-destructive">Informe o nome do paciente.</p>}
                 {encaixeResults.length > 0 && (
-                  <div className="absolute z-50 w-full bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden mt-1">
-                    <div className="max-h-48 overflow-y-auto divide-y divide-slate-100">
+                  <div className="absolute z-50 w-full bg-popover border rounded-lg shadow-md overflow-hidden mt-1">
+                    <div className="max-h-48 overflow-y-auto divide-y">
                       {encaixeResults.map(p => (
-                        <button key={p.id} type="button" onClick={() => handleEncaixeSelectPatient(p)} className="w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors">
-                          <p className="font-bold text-xs text-slate-800 uppercase">{p.full_name || p.paciente}</p>
-                          <p className="text-[9px] text-slate-500 font-bold">CPF: {maskCPF(p.cpf || "")} {p.municipio ? `• ${p.municipio}` : ""}</p>
+                        <button key={p.id} type="button" onClick={() => handleEncaixeSelectPatient(p)} className="w-full text-left px-4 py-2.5 hover:bg-muted outline-none focus-visible:bg-muted">
+                          <p className="font-semibold text-sm text-foreground">{p.full_name || p.paciente}</p>
+                          <p className="text-xs text-muted-foreground">CPF: {maskCPF(p.cpf || "")} {p.municipio ? `• ${p.municipio}` : ""}</p>
                         </button>
                       ))}
                     </div>
                   </div>
                 )}
               </div>
-
-              {/* CPF + CNS */}
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">CPF <span className="text-slate-300">(opcional)</span></Label>
-                  <Input value={encaixeForm.cpf} onChange={e => setEncaixeForm(p => ({ ...p, cpf: maskCPF(e.target.value) }))} className="h-11 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 text-center focus:border-orange-400 outline-none" placeholder="000.000.000-00" />
+              <div className="grid sm:grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <Label className={ROTULO}>CPF <span className="font-normal text-muted-foreground">(opcional)</span></Label>
+                  <Input value={encaixeForm.cpf} onChange={e => setEncaixeForm(p => ({ ...p, cpf: maskCPF(e.target.value) }))} className={cn(CAMPO, "tabular-nums")} placeholder="000.000.000-00" inputMode="numeric" />
                 </div>
-                <div className="space-y-1">
-                  <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">CNS / SUS <span className="text-slate-300">(opcional)</span></Label>
-                  <Input value={maskCNS(encaixeForm.sus)} inputMode="numeric" onChange={e => setEncaixeForm(p => ({ ...p, sus: soDigitos(e.target.value).slice(0, 15) }))} className="h-11 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 text-center focus:border-orange-400 outline-none" placeholder="000 0000 0000 0000" />
+                <div className="space-y-1.5">
+                  <Label className={ROTULO}>CNS / SUS <span className="font-normal text-muted-foreground">(opcional)</span></Label>
+                  <Input value={maskCNS(encaixeForm.sus)} inputMode="numeric" onChange={e => setEncaixeForm(p => ({ ...p, sus: soDigitos(e.target.value).slice(0, 15) }))} className={cn(CAMPO, "tabular-nums")} placeholder="000 0000 0000 0000" />
                 </div>
-              </div>
-
               {/* Nascimento */}
-              <div className="space-y-1">
-                <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">Data de Nascimento</Label>
-                <Input type="date" value={encaixeForm.birth_date} onChange={e => setEncaixeForm(p => ({ ...p, birth_date: e.target.value }))} className="h-11 bg-white border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:border-orange-400 outline-none" />
+              <div className="space-y-1.5">
+                <Label className={ROTULO}>Data de nascimento</Label>
+                <Input type="date" value={encaixeForm.birth_date} onChange={e => setEncaixeForm(p => ({ ...p, birth_date: e.target.value }))} className={CAMPO} />
               </div>
+              </div>
+              </section>
 
-              {/* ---- PROCEDIMENTOS (múltiplos) ---- */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">Procedimentos Solicitados</Label>
-                  <button
-                    type="button"
-                    onClick={addEncaixeExam}
-                    className="h-7 px-3 bg-orange-50 border border-orange-200 text-orange-600 rounded-lg text-[9px] font-bold uppercase tracking-wide hover:bg-orange-100 transition-colors flex items-center gap-1"
-                  >
-                    <Plus className="h-3 w-3" /> Adicionar
-                  </button>
-                </div>
-
+              <section className="space-y-2 border-t pt-3">
+                <h4 className="text-base font-semibold text-foreground">Procedimentos</h4>
                 {encaixeExams.map((exam, idx) => (
-                  <div key={exam.id} className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 relative group/exam">
+                  <div key={exam.id} className="space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Exame {idx + 1}</span>
+                      <span className={cn("text-sm font-semibold text-foreground", encaixeExams.length === 1 && "sr-only")}>Exame {idx + 1}</span>
                       {encaixeExams.length > 1 && (
-                        <button type="button" onClick={() => removeEncaixeExam(exam.id)} className="h-6 w-6 flex items-center justify-center text-slate-300 hover:text-rose-500 hover:bg-rose-50 rounded-lg transition-colors">
-                          <Trash2 className="h-3.5 w-3.5" />
+                        <button type="button" aria-label={`Remover exame ${idx + 1}`} onClick={() => removeEncaixeExam(exam.id)} className={cn("h-8 w-8 flex items-center justify-center rounded-lg text-destructive hover:bg-muted", FOCO)}>
+                          <Trash2 aria-hidden className="h-4 w-4" />
                         </button>
                       )}
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-400 ml-1">Procedimento</Label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5 min-w-0">
+                        <Label className={ROTULO}>Procedimento</Label>
                         <select
                           value={exam.procedure_name}
                           onChange={e => updateEncaixeExam(exam.id, "procedure_name", e.target.value)}
-                          className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 font-bold uppercase text-xs text-slate-700 outline-none focus:border-orange-400"
+                          className={SELECT}
                           required
+                          aria-invalid={tentouEncaixe && !exam.procedure_name}
                         >
                           <option value="">Selecione...</option>
                           {dynamicProcedures.map(p => <option key={p} value={p}>{p}</option>)}
                         </select>
+                        {tentouEncaixe && !exam.procedure_name && <p role="alert" className="text-sm font-medium text-destructive">Selecione o procedimento.</p>}
                       </div>
-                      <div className="space-y-1">
-                        <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-400 ml-1">Especificação</Label>
+                      <div className="space-y-1.5 min-w-0">
+                        <Label className={ROTULO}>Especificação</Label>
                         <select
                           value={exam.exam_type}
                           onChange={e => updateEncaixeExam(exam.id, "exam_type", e.target.value)}
-                          className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 font-bold uppercase text-xs text-slate-700 outline-none focus:border-orange-400"
+                          className={SELECT}
                         >
                           <option value="">Nenhuma</option>
                           {(dynamicTypes[exam.procedure_name] || []).map(t => <option key={t} value={t}>{t}</option>)}
@@ -812,59 +775,75 @@ export default function ChegadaTab() {
                       </div>
                     </div>
                     {slotWarnings[exam.id] && (
-                      <div className="flex items-center gap-2 p-2 bg-amber-50 border border-amber-200 rounded-lg">
-                        <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-                        <p className="text-[9px] font-bold text-amber-700 uppercase tracking-wide">{slotWarnings[exam.id]}</p>
+                      <div role="alert" className="flex items-center gap-2 p-2 bg-amber-50 border border-amber-200 rounded-lg">
+                        <AlertTriangle aria-hidden className="h-4 w-4 text-amber-800 shrink-0" />
+                        <p className="text-xs font-semibold text-amber-800">{slotWarnings[exam.id]}</p>
                       </div>
                     )}
                   </div>
                 ))}
-              </div>
+                <Button type="button" variant="outline" size="sm" onClick={addEncaixeExam} className="gap-1">
+                  <Plus className="h-3.5 w-3.5" /> Adicionar exame
+                </Button>
+              </section>
 
+              <section className="space-y-2 border-t pt-3">
+              <h4 className="text-base font-semibold text-foreground">Encaminhamento</h4>
+              <div className="grid sm:grid-cols-3 gap-3 items-start">
               {/* Prioridade */}
-              <div className="space-y-1">
-                <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">Prioridade</Label>
-                <select value={encaixeForm.priority} onChange={e => setEncaixeForm(p => ({ ...p, priority: e.target.value }))} className="w-full h-11 bg-white border border-slate-200 rounded-xl px-4 font-bold uppercase text-xs text-slate-700 outline-none focus:border-orange-400">
-                  <option value="Sem Prioridade">NORMAL</option>
-                  <option value="Idoso (60+)">IDOSO 60+</option>
-                  <option value="Gestante">GESTANTE</option>
-                  <option value="Prioritário">PRIORITÁRIO</option>
+              <div className="space-y-1.5">
+                <Label className={ROTULO}>Prioridade</Label>
+                <select value={encaixeForm.priority} onChange={e => setEncaixeForm(p => ({ ...p, priority: e.target.value }))} className={SELECT}>
+                  <option value="Sem Prioridade">Normal</option>
+                  <option value="Idoso (60+)">Idoso 60+</option>
+                  <option value="Gestante">Gestante</option>
+                  <option value="Prioritário">Prioritário</option>
                 </select>
               </div>
-
+              <div className="space-y-2">
               {/* Unidade de Origem */}
-              <div className="space-y-1">
-                <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">Unidade de Origem</Label>
-                <select value={encaixeForm.origin_id} onChange={e => setEncaixeForm(p => ({ ...p, origin_id: e.target.value }))} className="w-full h-11 bg-white border border-slate-200 rounded-xl px-4 font-bold uppercase text-xs text-slate-700 outline-none focus:border-orange-400">
-                  <option value="">SELECIONAR...</option>
+              <div className="space-y-1.5">
+                <Label className={ROTULO}>Unidade de origem</Label>
+                <select value={encaixeForm.origin_id} onChange={e => setEncaixeForm(p => ({ ...p, origin_id: e.target.value }))} className={SELECT}>
+                  <option value="">Selecionar...</option>
                   {origins.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
-                  <option value="NOVO">+ CADASTRAR NOVA</option>
+                  <option value="NOVO">+ Cadastrar nova</option>
                 </select>
               </div>
               {encaixeForm.origin_id === "NOVO" && (
-                <Input placeholder="NOME DA UNIDADE..." value={encaixeForm.new_origin_name} onChange={e => setEncaixeForm(p => ({ ...p, new_origin_name: e.target.value.toUpperCase() }))} className="h-11 bg-orange-50 border-orange-200 rounded-xl text-xs font-bold text-slate-700 focus:border-orange-400 outline-none" />
+                <div className="space-y-1.5">
+                  <Label className={ROTULO}>Nome da nova unidade</Label>
+                  <Input aria-invalid={tentouEncaixe && !encaixeForm.new_origin_name.trim()} placeholder="Nome da unidade..." value={encaixeForm.new_origin_name} onChange={e => setEncaixeForm(p => ({ ...p, new_origin_name: e.target.value.toUpperCase() }))} className={CAMPO} />
+                  {tentouEncaixe && !encaixeForm.new_origin_name.trim() && <p role="alert" className="text-sm font-medium text-destructive">Informe o nome da unidade.</p>}
+                </div>
               )}
-
+              </div>
               {/* Chave SISREG — condicional */}
-              <div className="space-y-1">
-                <Label className="uppercase text-[9px] font-bold tracking-wider text-slate-500 ml-1">
-                  Chave SISREG {isEncaixeSisreg ? <span className="text-rose-500 ml-1">*obrigatória</span> : <span className="text-slate-300">(opcional)</span>}
+              <div className="space-y-1.5">
+                <Label className={ROTULO}>
+                  Chave SISREG {isEncaixeSisreg ? <span className="text-destructive">*obrigatória</span> : <span className="font-normal text-muted-foreground">(opcional)</span>}
                 </Label>
                 <Input
                   value={encaixeForm.chave_sisreg}
                   onChange={e => setEncaixeForm(p => ({ ...p, chave_sisreg: e.target.value }))}
                   required={isEncaixeSisreg}
-                  placeholder={isEncaixeSisreg ? "OBRIGATÓRIO - APENAS NÚMEROS" : "OPCIONAL..."}
-                  className={`h-11 rounded-xl text-xs font-bold text-slate-700 outline-none ${isEncaixeSisreg ? 'bg-rose-50 border-rose-200 focus:border-rose-400' : 'bg-white border-slate-200 focus:border-orange-400'}`}
+                  inputMode="numeric"
+                  placeholder={isEncaixeSisreg ? "Obrigatório, apenas números" : "Opcional..."}
+                  aria-invalid={tentouEncaixe && isEncaixeSisreg && !encaixeForm.chave_sisreg.trim()}
+                  className={CAMPO}
                 />
+                {tentouEncaixe && isEncaixeSisreg && !encaixeForm.chave_sisreg.trim() && <p role="alert" className="text-sm font-medium text-destructive">Chave SISREG é obrigatória quando a unidade de origem é SISREG.</p>}
               </div>
+              </div>
+              </section>
             </form>
           </div>
 
-          <div className="p-6 border-t border-slate-100 bg-white shrink-0">
-            <Button form="encaixe-form" type="submit" disabled={isSubmittingEncaixe} className="w-full h-12 bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-bold uppercase tracking-wider text-xs transition-all shadow-sm">
-              {isSubmittingEncaixe ? <Loader2 className="h-5 w-5 animate-spin" /> : `Confirmar Encaixe (${encaixeExams.length} exame${encaixeExams.length > 1 ? 's' : ''})`}
-            </Button>
+          <div className="pb-3 shrink-0 flex flex-wrap justify-end gap-2">
+            <SheetClose asChild><Button type="button" variant="outline" className="h-10">Cancelar</Button></SheetClose>
+            <BotaoOcupado form="encaixe-form" type="submit" ocupado={isSubmittingEncaixe} textoOcupado="Registrando..." className="h-10 min-w-64">
+              {`Confirmar encaixe (${encaixeExams.length} exame${encaixeExams.length > 1 ? 's' : ''})`}
+            </BotaoOcupado>
           </div>
         </SheetContent>
       </Sheet>

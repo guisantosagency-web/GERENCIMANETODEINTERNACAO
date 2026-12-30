@@ -6,13 +6,16 @@ import { useAuth } from "@/lib/auth-context"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { BotaoOcupado } from "@/components/listagem"
+import { avisar } from "@/lib/feedback"
+import { ICONES, Selo } from "@/components/pagina"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog"
-import { Stethoscope, Plus } from "lucide-react"
 
-export function AddDoctorModal() {
+export function AddDoctorModal({ onSalvo }: { onSalvo?: (nome: string) => void }) {
   const [isOpen, setIsOpen] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const { addDoctor } = useAuth()
+  const [error, setError] = useState("")
 
   const [formData, setFormData] = useState({
     name: "",
@@ -23,6 +26,7 @@ export function AddDoctorModal() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsSubmitting(true)
+    setError("")
 
     try {
       await addDoctor({
@@ -30,10 +34,14 @@ export function AddDoctorModal() {
         specialty: formData.specialty,
       })
 
+      // Aviso neutro: addDoctor não informa se o banco recusou
+      avisar(`${formData.name} foi adicionado(a) à lista.`, "info")
+      onSalvo?.(formData.name)
       setIsOpen(false)
       setFormData({ name: "", crm: "", specialty: "ORTOPEDIA" })
     } catch (error) {
       console.error("Erro ao cadastrar médico:", error)
+      setError("Não foi possível cadastrar. Tente novamente.")
     } finally {
       setIsSubmitting(false)
     }
@@ -42,22 +50,20 @@ export function AddDoctorModal() {
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
       <DialogTrigger asChild>
-        <Button className="shadow-indicator gap-2 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700">
-          <Plus className="h-4 w-4" />
+        <Button variant="outline" className="h-9 gap-2 bg-card border-input">
+          <ICONES.novo className="h-4 w-4" />
           Novo Médico
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-md">
+      <DialogContent className="sm:max-w-xl bg-card rounded-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <div className="p-2 rounded-lg bg-emerald-500/10">
-              <Stethoscope className="h-5 w-5 text-emerald-500" />
-            </div>
+          <DialogTitle className="flex items-center gap-3 text-base">
+            <Selo icon={ICONES.medico} />
             Cadastrar Novo Médico
           </DialogTitle>
         </DialogHeader>
-        <form onSubmit={handleSubmit} className="space-y-4 pt-4">
-          <div className="space-y-2">
+        <form onSubmit={handleSubmit} className="grid sm:grid-cols-2 gap-4 pt-4">
+          <div className="space-y-2 sm:col-span-2">
             <Label htmlFor="name">Nome Completo *</Label>
             <Input
               id="name"
@@ -65,7 +71,7 @@ export function AddDoctorModal() {
               onChange={(e) => setFormData({ ...formData, name: e.target.value.toUpperCase() })}
               required
               placeholder="DR. NOME DO MÉDICO"
-              className="uppercase"
+              className="h-10 uppercase border-input"
             />
           </div>
           <div className="space-y-2">
@@ -75,6 +81,7 @@ export function AddDoctorModal() {
               value={formData.crm}
               onChange={(e) => setFormData({ ...formData, crm: e.target.value })}
               placeholder="0000-MA"
+              className="h-10 border-input"
             />
           </div>
           <div className="space-y-2">
@@ -84,20 +91,17 @@ export function AddDoctorModal() {
               value={formData.specialty}
               onChange={(e) => setFormData({ ...formData, specialty: e.target.value.toUpperCase() })}
               placeholder="ORTOPEDIA"
-              className="uppercase"
+              className="h-10 uppercase border-input"
             />
           </div>
-          <DialogFooter className="gap-2">
+          {error && <p role="alert" className="sm:col-span-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</p>}
+          <DialogFooter className="gap-2 sm:col-span-2 border-t pt-4">
             <Button type="button" variant="outline" onClick={() => setIsOpen(false)} disabled={isSubmitting}>
               Cancelar
             </Button>
-            <Button
-              type="submit"
-              disabled={isSubmitting}
-              className="bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700"
-            >
-              {isSubmitting ? "Cadastrando..." : "Cadastrar Médico"}
-            </Button>
+            <BotaoOcupado type="submit" ocupado={isSubmitting} textoOcupado="Cadastrando...">
+              Cadastrar Médico
+            </BotaoOcupado>
           </DialogFooter>
         </form>
       </DialogContent>

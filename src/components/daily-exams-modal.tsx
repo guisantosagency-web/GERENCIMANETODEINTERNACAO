@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { format } from "date-fns"
-import { Calendar, Save, CheckCircle, Flame, FileText } from "lucide-react"
+import { Calendar, Save, CheckCircle, FileText } from "lucide-react"
 
 import { avisar } from "@/lib/feedback"
 export const EXAM_TYPES = [
@@ -88,64 +88,58 @@ export function DailyExamsModal({ isOpen, setIsOpen, onSuccess, existingRecord }
 
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
-      <DialogContent className="max-w-md bg-card/95 backdrop-blur-3xl border-white/10 shadow-premium">
+      <DialogContent className="max-w-md bg-card rounded-xl max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-3 text-2xl font-black font-space uppercase tracking-tight">
-            <div className="p-3 bg-purple-500/10 text-purple-500 rounded-xl">
-              <Flame className="h-6 w-6" />
-            </div>
-            {existingRecord ? "Editar Registro" : "Registrar Exame"}
+          <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+            <FileText aria-hidden className="h-4 w-4 text-muted-foreground" />
+            {existingRecord ? "Editar registro" : "Registrar exame"}
           </DialogTitle>
-          <DialogDescription className="font-medium">
+          <DialogDescription>
             Registre a quantidade de pacientes presentes e faltas para um exame específico nesta data.
           </DialogDescription>
         </DialogHeader>
 
         {success ? (
-          <div className="flex flex-col items-center justify-center p-8 space-y-4 animate-in zoom-in-50 duration-500">
-            <CheckCircle className="h-16 w-16 text-emerald-500 animate-bounce" />
-            <p className="font-black text-xl uppercase tracking-widest text-emerald-500">Salvo com Sucesso!</p>
+          <div role="status" className="flex flex-col items-center justify-center p-8 gap-2">
+            <CheckCircle aria-hidden className="h-10 w-10 text-emerald-700" />
+            <p className="font-semibold text-base text-foreground">Salvo com sucesso!</p>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-6 pt-4">
+          <form onSubmit={handleSubmit} className="space-y-4">
 
-            <div className="space-y-2 relative">
-              <Label className="uppercase text-xs font-black tracking-widest text-muted-foreground">Data do Registro</Label>
+            <div className="space-y-1.5">
+              <Label htmlFor="data-registro" className="text-sm font-medium text-secondary-foreground">Data do registro</Label>
               <div className="relative">
                 <Input
+                  id="data-registro"
                   type="date"
                   value={formData.date}
                   onChange={e => setFormData(prev => ({ ...prev, date: e.target.value }))}
                   required
                   max={format(new Date(), 'yyyy-MM-dd')}
-                  className="pl-10 font-bold bg-muted/50 focus:ring-purple-500"
+                  className="h-10 pl-10 rounded-lg bg-card"
                 />
-                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-purple-500" />
+                <Calendar aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               </div>
             </div>
 
-            <div className="space-y-2 relative">
-              <Label className="uppercase text-xs font-black tracking-widest text-muted-foreground">Tipo de Exame</Label>
-              <div className="relative group/filter">
-                <select
-                  value={formData.exame}
-                  onChange={(e) => setFormData(prev => ({ ...prev, exame: e.target.value }))}
-                  required
-                  disabled={!!existingRecord}
-                  className="w-full appearance-none bg-muted/50 border border-white/5 px-4 py-3 pl-10 pr-10 rounded-xl text-sm font-bold shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-purple-500 backdrop-blur-md cursor-pointer disabled:opacity-50"
-                >
-                  {EXAM_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
-                </select>
-                <FileText className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-purple-500" />
-                <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-muted-foreground opacity-50 text-[10px]">▼</div>
-              </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="tipo-exame" className="text-sm font-medium text-secondary-foreground">Tipo de exame</Label>
+              <select
+                id="tipo-exame"
+                value={formData.exame}
+                onChange={(e) => setFormData(prev => ({ ...prev, exame: e.target.value }))}
+                required
+                disabled={!!existingRecord}
+                className="w-full h-10 bg-card border border-input px-3 rounded-lg text-sm cursor-pointer disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              >
+                {EXAM_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+              </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2 p-3 rounded-2xl bg-card border border-white/5 hover:border-emerald-500/30 transition-all shadow-sm group">
-                <Label htmlFor="presentes" className="text-xs font-black uppercase tracking-tight opacity-70 group-hover:opacity-100 flex flex-col gap-1 text-emerald-500">
-                  Presentes
-                </Label>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="presentes" className="text-sm font-medium text-secondary-foreground">Presentes</Label>
                 <Input
                   id="presentes"
                   type="number"
@@ -153,15 +147,13 @@ export function DailyExamsModal({ isOpen, setIsOpen, onSuccess, existingRecord }
                   value={formData.presentes}
                   onChange={e => setFormData(prev => ({ ...prev, presentes: e.target.value }))}
                   placeholder="Qtd"
-                  className="font-black text-lg h-12 text-center"
+                  className="font-semibold text-lg h-12 text-center rounded-lg tabular-nums"
                   required
                 />
               </div>
 
-              <div className="space-y-2 p-3 rounded-2xl bg-card border border-white/5 hover:border-red-500/30 transition-all shadow-sm group">
-                <Label htmlFor="faltas" className="text-xs font-black uppercase tracking-tight opacity-70 group-hover:opacity-100 flex flex-col gap-1 text-red-500">
-                  Faltas
-                </Label>
+              <div className="space-y-1.5">
+                <Label htmlFor="faltas" className="text-sm font-medium text-secondary-foreground">Faltas</Label>
                 <Input
                   id="faltas"
                   type="number"
@@ -169,21 +161,21 @@ export function DailyExamsModal({ isOpen, setIsOpen, onSuccess, existingRecord }
                   value={formData.faltas}
                   onChange={e => setFormData(prev => ({ ...prev, faltas: e.target.value }))}
                   placeholder="Qtd"
-                  className="font-black text-lg h-12 text-center"
+                  className="font-semibold text-lg h-12 text-center rounded-lg tabular-nums"
                   required
                 />
               </div>
             </div>
 
-            <DialogFooter className="pt-4 border-t border-border/10">
-              <Button type="button" variant="outline" onClick={() => setIsOpen(false)} className="rounded-xl px-6">
+            <DialogFooter className="pt-4 border-t">
+              <Button type="button" variant="outline" onClick={() => setIsOpen(false)}>
                 Cancelar
               </Button>
-              <Button type="submit" disabled={isSubmitting} className="rounded-xl px-8 bg-purple-600 hover:bg-purple-700 text-white font-bold tracking-wide gap-2">
+              <Button type="submit" disabled={isSubmitting} className="gap-2">
                 {isSubmitting ? "Salvando..." : (
                   <>
                     <Save className="h-4 w-4" />
-                    Salvar Registro
+                    Salvar registro
                   </>
                 )}
               </Button>

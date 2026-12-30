@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
-import { MapPin, Target, Calendar, CalendarDays, X, Check, Activity } from "lucide-react"
+import { MapPin, Target, X, Check } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { ICONES } from "@/components/pagina"
 
 interface FilterButtonsProps {
   cities: string[]
@@ -60,22 +61,22 @@ export function FilterButtons({
   }
 
   return (
-    <div className="flex flex-row items-center gap-2 w-full">
+    <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:flex-wrap sm:items-center">
       {/* Cidade Filter */}
       <Popover open={openCity} onOpenChange={setOpenCity}>
         <PopoverTrigger asChild>
           <Button
-            variant={selectedCity ? "default" : "outline"}
+            variant="outline"
             className={cn(
-              "w-auto justify-between gap-2 rounded-xl h-12 px-4 transition-all duration-200 whitespace-nowrap",
+              "h-9 w-full min-w-0 sm:w-auto sm:max-w-[220px] justify-between gap-2 rounded-full px-4 whitespace-nowrap border",
               selectedCity
-                ? "bg-gradient-to-r from-primary to-secondary shadow-indicator border-0"
-                : "bg-accent/50 border-border/50 hover:bg-accent hover:border-primary/30",
+                ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                : "border-transparent bg-muted text-foreground hover:bg-brand-soft hover:text-brand-strong",
             )}
           >
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 items-center gap-2">
               <MapPin className="h-4 w-4" />
-              <span className="font-medium">{selectedCity || "Cidade"}</span>
+              <span className="truncate font-medium">{selectedCity || "Cidade"}</span>
             </div>
             {selectedCity && (
               <X
@@ -88,7 +89,7 @@ export function FilterButtons({
             )}
           </Button>
         </PopoverTrigger>
-        <PopoverContent className="w-[240px] p-0 rounded-xl border-border/50 shadow-card-hover" align="start">
+        <PopoverContent className="w-[240px] p-0 rounded-xl border-border shadow-xs" align="start">
           <Command className="rounded-xl">
             <CommandInput placeholder="Buscar cidade..." className="h-11" />
             <CommandList className="max-h-[280px]">
@@ -119,17 +120,17 @@ export function FilterButtons({
       <Popover open={openDestination} onOpenChange={setOpenDestination}>
         <PopoverTrigger asChild>
           <Button
-            variant={selectedDestination ? "default" : "outline"}
+            variant="outline"
             className={cn(
-              "w-auto justify-between gap-2 rounded-xl h-12 px-4 transition-all duration-200 whitespace-nowrap",
+              "h-9 w-full min-w-0 sm:w-auto sm:max-w-[220px] justify-between gap-2 rounded-full px-4 whitespace-nowrap border",
               selectedDestination
-                ? "bg-gradient-to-r from-primary to-secondary shadow-indicator border-0"
-                : "bg-accent/50 border-border/50 hover:bg-accent hover:border-primary/30",
+                ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                : "border-transparent bg-muted text-foreground hover:bg-brand-soft hover:text-brand-strong",
             )}
           >
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 items-center gap-2">
               <Target className="h-4 w-4" />
-              <span className="font-medium">{selectedDestination || "Destino"}</span>
+              <span className="truncate font-medium">{selectedDestination || "Destino"}</span>
             </div>
             {selectedDestination && (
               <X
@@ -142,7 +143,7 @@ export function FilterButtons({
             )}
           </Button>
         </PopoverTrigger>
-        <PopoverContent className="w-[240px] p-0 rounded-xl border-border/50 shadow-card-hover" align="start">
+        <PopoverContent className="w-[240px] p-0 rounded-xl border-border shadow-xs" align="start">
           <Command className="rounded-xl">
             <CommandInput placeholder="Buscar destino..." className="h-11" />
             <CommandList className="max-h-[280px]">
@@ -176,17 +177,17 @@ export function FilterButtons({
       <Popover open={openProcedencia} onOpenChange={setOpenProcedencia}>
         <PopoverTrigger asChild>
           <Button
-            variant={selectedProcedencia ? "default" : "outline"}
+            variant="outline"
             className={cn(
-              "w-auto justify-between gap-2 rounded-xl h-12 px-4 transition-all duration-200 whitespace-nowrap",
+              "h-9 w-full min-w-0 sm:w-auto sm:max-w-[220px] justify-between gap-2 rounded-full px-4 whitespace-nowrap border",
               selectedProcedencia
-                ? "bg-gradient-to-r from-primary to-secondary shadow-indicator border-0"
-                : "bg-accent/50 border-border/50 hover:bg-accent hover:border-primary/30",
+                ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                : "border-transparent bg-muted text-foreground hover:bg-brand-soft hover:text-brand-strong",
             )}
           >
-            <div className="flex items-center gap-2">
-              <Activity className="h-4 w-4" />
-              <span className="font-medium">{selectedProcedencia || "Procedência"}</span>
+            <div className="flex min-w-0 items-center gap-2">
+              <ICONES.procedencia className="h-4 w-4" />
+              <span className="truncate font-medium">{selectedProcedencia || "Procedência"}</span>
             </div>
             {selectedProcedencia && (
               <X
@@ -199,7 +200,7 @@ export function FilterButtons({
             )}
           </Button>
         </PopoverTrigger>
-        <PopoverContent className="w-[240px] p-0 rounded-xl border-border/50 shadow-card-hover" align="start">
+        <PopoverContent className="w-[240px] p-0 rounded-xl border-border shadow-xs" align="start">
           <Command className="rounded-xl">
             <CommandInput placeholder="Buscar procedência..." className="h-11" />
             <CommandList className="max-h-[280px]">
@@ -235,17 +236,17 @@ export function FilterButtons({
       <Popover open={openMonth} onOpenChange={setOpenMonth}>
         <PopoverTrigger asChild>
           <Button
-            variant={selectedMonth ? "default" : "outline"}
+            variant="outline"
             className={cn(
-              "w-auto justify-between gap-2 rounded-xl h-12 px-4 transition-all duration-200 whitespace-nowrap",
+              "h-9 w-full min-w-0 sm:w-auto sm:max-w-[220px] justify-between gap-2 rounded-full px-4 whitespace-nowrap border",
               selectedMonth
-                ? "bg-gradient-to-r from-primary to-secondary shadow-indicator border-0"
-                : "bg-accent/50 border-border/50 hover:bg-accent hover:border-primary/30",
+                ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                : "border-transparent bg-muted text-foreground hover:bg-brand-soft hover:text-brand-strong",
             )}
           >
-            <div className="flex items-center gap-2">
-              <Calendar className="h-4 w-4" />
-              <span className="font-medium">{selectedMonth || "Mês"}</span>
+            <div className="flex min-w-0 items-center gap-2">
+              <ICONES.data className="h-4 w-4" />
+              <span className="truncate font-medium">{selectedMonth || "Mês"}</span>
             </div>
             {selectedMonth && (
               <X
@@ -258,7 +259,7 @@ export function FilterButtons({
             )}
           </Button>
         </PopoverTrigger>
-        <PopoverContent className="w-[180px] p-0 rounded-xl border-border/50 shadow-card-hover" align="start">
+        <PopoverContent className="w-[180px] p-0 rounded-xl border-border shadow-xs" align="start">
           <Command className="rounded-xl">
             <CommandList className="max-h-[320px]">
               <CommandGroup>
@@ -287,17 +288,17 @@ export function FilterButtons({
       <Popover open={openYear} onOpenChange={setOpenYear}>
         <PopoverTrigger asChild>
           <Button
-            variant={selectedYear ? "default" : "outline"}
+            variant="outline"
             className={cn(
-              "w-auto justify-between gap-2 rounded-xl h-12 px-4 transition-all duration-200 whitespace-nowrap",
+              "h-9 w-full min-w-0 sm:w-auto sm:max-w-[220px] justify-between gap-2 rounded-full px-4 whitespace-nowrap border",
               selectedYear
-                ? "bg-gradient-to-r from-primary to-secondary shadow-indicator border-0"
-                : "bg-accent/50 border-border/50 hover:bg-accent hover:border-primary/30",
+                ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                : "border-transparent bg-muted text-foreground hover:bg-brand-soft hover:text-brand-strong",
             )}
           >
-            <div className="flex items-center gap-2">
-              <CalendarDays className="h-4 w-4" />
-              <span className="font-medium">{selectedYear || "Ano"}</span>
+            <div className="flex min-w-0 items-center gap-2">
+              <ICONES.agenda className="h-4 w-4" />
+              <span className="truncate font-medium">{selectedYear || "Ano"}</span>
             </div>
             {selectedYear && (
               <X
@@ -310,7 +311,7 @@ export function FilterButtons({
             )}
           </Button>
         </PopoverTrigger>
-        <PopoverContent className="w-[120px] p-0 rounded-xl border-border/50 shadow-card-hover" align="start">
+        <PopoverContent className="w-[120px] p-0 rounded-xl border-border shadow-xs" align="start">
           <Command className="rounded-xl">
             <CommandList>
               <CommandGroup>
@@ -341,7 +342,7 @@ export function FilterButtons({
           variant="ghost"
           size="sm"
           onClick={clearAllFilters}
-          className="text-destructive hover:text-destructive hover:bg-destructive/10 rounded-xl h-12 px-4 w-auto justify-start font-bold whitespace-nowrap"
+          className="text-brand-strong hover:text-brand-strong hover:bg-brand-soft rounded-full h-9 px-4 w-auto justify-start font-medium whitespace-nowrap"
         >
           <X className="h-4 w-4 mr-2" />
           Limpar filtros

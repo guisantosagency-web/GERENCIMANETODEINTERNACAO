@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useMemo, useEffect } from "react"
+import { useState, useMemo, useEffect, useRef } from "react"
 import { useAuth } from "@/lib/auth-context"
 import type { Patient } from "@/lib/data"
 import { PatientTable } from "@/components/patient-table"
@@ -10,17 +10,21 @@ import { FilterButtons } from "@/components/filter-buttons"
 import { ExportPDFModal } from "@/components/export-pdf-modal"
 import { ExportCSVModal } from "@/components/export-csv-modal"
 import { ImportCSVModal } from "@/components/import-csv-modal"
+import { CabecalhoPagina, ICONES } from "@/components/pagina"
+import { useDestaque, type VazioListagem } from "@/components/listagem"
+import { avisar } from "@/lib/feedback"
 import { Input } from "@/components/ui/input"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Users, Baby, Activity, Building2, Home, Search, Calendar, Filter } from "lucide-react"
+import { Baby, MapPin, Home, Search } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 export default function InternacoesPage() {
-  const { patients, updatePatient, addPatient } = useAuth()
+  const { patients, updatePatient, addPatient, isLoading } = useAuth()
   const [editingPatient, setEditingPatient] = useState<Patient | null>(null)
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
-  const [saveResult, setSaveResult] = useState<{ success: boolean; message: string } | null>(null)
+  const [destaque, destacar] = useDestaque()
+  // Ids existentes antes de um cadastro, para destacar a linha nova quando ela aparecer
+  const idsAntes = useRef<Set<Patient["id"]> | null>(null)
   const [search, setSearch] = useState("")
 
   const [selectedCity, setSelectedCity] = useState<string | null>(null)
@@ -62,7 +66,7 @@ export default function InternacoesPage() {
   }, [patients])
 
   const months = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
-  const years = ["2024", "2025", "2026"]
+  const years = [...new Set(["2024", "2025", "2026", String(new Date().getFullYear())])]
 
   const filteredPatients = useMemo(() => {
     return patients.filter((p) => {
@@ -103,33 +107,82 @@ export default function InternacoesPage() {
     return { childrenCount, utiCount, citiesCount, residenciaCount, total: filteredPatients.length }
   }, [filteredPatients])
 
+  // Origens mais frequentes dentro dos filtros atuais (lista lateral)
+  const topCidades = useMemo(() => {
+    const contagem = new Map<string, number>()
+    filteredPatients.forEach((p) => { if (p.cidadeOrigem) contagem.set(p.cidadeOrigem, (contagem.get(p.cidadeOrigem) || 0) + 1) })
+    return [...contagem].sort((a, b) => b[1] - a[1]).slice(0, 4)
+  }, [filteredPatients])
+
   const handleEdit = (patient: Patient) => {
     setEditingPatient(patient)
     setIsEditModalOpen(true)
   }
 
   const handleSave = async (updatedPatient: Patient) => {
-    return await updatePatient(updatedPatient)
+    const r = await updatePatient(updatedPatient)
+    if (r.success) {
+      destacar(updatedPatient.id)
+      avisar(`Internação de ${updatedPatient.paciente} atualizada.`, "sucesso")
+    } else avisar(r.message, "erro")
+    return r
   }
 
   const handleAddPatient = async (newPatient: Omit<Patient, "id">) => {
-    return await addPatient(newPatient)
+    idsAntes.current = new Set(patients.map((p) => p.id))
+    const r = await addPatient(newPatient)
+    if (!r.success) {
+      idsAntes.current = null
+      avisar(r.message, "erro")
+    } else if (r.message === "Sucesso offline!") {
+      avisar("Sem conexão com o banco: o cadastro de " + newPatient.paciente + " ficou salvo só neste navegador.", "aviso")
+    } else avisar(`Internação de ${newPatient.paciente} cadastrada.`, "sucesso")
+    return r
   }
 
-  return (
-    <div className="space-y-8 pb-24">
-      {/* Hero Section */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-        <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 text-primary text-[10px] font-black uppercase tracking-widest border border-primary/20">
-            <Activity className="h-3 w-3" />
-            Fluxo de Pacientes
-          </div>
-          <h1 className="text-5xl lg:text-6xl font-black font-space tracking-tight gradient-text">Internações</h1>
-          <p className="text-muted-foreground font-medium text-lg max-w-xl">Gestão operacional e monitoramento hospitalar centralizado.</p>
-        </div>
+  useEffect(() => {
+    if (!idsAntes.current) return
+    const novo = patients.find((p) => !idsAntes.current!.has(p.id))
+    if (!novo) return
+    idsAntes.current = null
+    destacar(novo.id)
+  }, [patients, destacar])
 
-        <div className="flex flex-wrap items-center gap-3">
+  // Estado vazio: diz o período filtrado e oferece como ampliar
+  const periodo = selectedMonth && selectedYear ? `${selectedMonth}/${selectedYear}` : selectedMonth ? `${selectedMonth} (todos os anos)` : selectedYear ? `o ano de ${selectedYear}` : null
+  const filtrosAtivos = [
+    selectedMonth && `Mês: ${selectedMonth}`,
+    selectedYear && `Ano: ${selectedYear}`,
+    selectedCity && `Cidade: ${selectedCity}`,
+    selectedDestination && `Destino: ${selectedDestination}`,
+    selectedProcedencia && `Procedência: ${selectedProcedencia}`,
+    search && `Busca: ${search}`,
+  ].filter(Boolean) as string[]
+
+  const vazio: VazioListagem = filtrosAtivos.length === 0
+    ? { icon: ICONES.internacoes, titulo: "Nenhuma internação registrada", dica: "Use o botão de novo paciente, no topo da tela, para registrar a primeira." }
+    : {
+      icon: ICONES.internacoes,
+      titulo: periodo ? `Nenhuma internação em ${periodo}` : "Nenhuma internação nesses filtros",
+      dica: (
+        <>
+          <span className="block">{periodo ? `A lista está filtrada por ${periodo}.` : "Amplie a busca para ver outros registros."}</span>
+          {((selectedMonth && selectedYear) || search) && (
+            <span className="mt-3 flex flex-wrap justify-center gap-2">
+              {selectedMonth && selectedYear && <Button variant="outline" className="h-10 rounded-lg" onClick={() => setSelectedMonth(null)}>Ver o ano de {selectedYear} inteiro</Button>}
+              {search && <Button variant="outline" className="h-10 rounded-lg" onClick={() => setSearch("")}>Limpar busca</Button>}
+            </span>
+          )}
+        </>
+      ),
+      filtros: filtrosAtivos,
+      acao: { rotulo: "Ver tudo", onClick: handleShowAll },
+    }
+
+  return (
+    <div className="space-y-4 pb-16">
+      <CabecalhoPagina icon={ICONES.internacoes} titulo="Internações" descricao="Pacientes internados, filtros e fichas" acoes={
+        <>
           <ImportCSVModal />
           <ExportPDFModal patients={patients} />
           <ExportCSVModal
@@ -139,103 +192,90 @@ export default function InternacoesPage() {
             selectedMonth={selectedMonth}
             selectedYear={selectedYear}
           />
-          <div className="h-10 w-[1px] bg-border/20 mx-2 hidden lg:block" />
           <AddPatientModal onAdd={handleAddPatient} nextOrdem={patients.length + 1} />
+        </>
+      } />
+
+      {/* Faixa compacta: a lista precisa aparecer logo no alto */}
+      <dl className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        {[
+          { rotulo: "Total nos filtros", valor: stats.total, icon: ICONES.internacoes, principal: true },
+          { rotulo: "Crianças (0 a 13)", valor: stats.childrenCount, icon: Baby },
+          { rotulo: "UTI", valor: stats.utiCount, icon: ICONES.uti },
+          { rotulo: "Cidades de origem", valor: stats.citiesCount, icon: MapPin },
+          { rotulo: "Vieram de casa", valor: stats.residenciaCount, icon: Home },
+        ].map(({ rotulo, valor, icon: Icon, principal }) => (
+          <div key={rotulo} className={cn("flex min-w-0 items-center gap-3 rounded-2xl p-3", principal ? "bg-primary text-primary-foreground max-md:col-span-2" : "bg-card")}>
+            <Icon aria-hidden className={cn("h-10 w-10 shrink-0 rounded-xl p-2.5", principal ? "bg-white text-primary" : "bg-brand-soft text-primary")} />
+            <div className="flex min-w-0 flex-col-reverse">
+              <dt className="truncate text-xs font-medium">{rotulo}</dt>
+              <dd className="text-xl font-semibold tabular-nums leading-tight">{valor}</dd>
+            </div>
+          </div>
+        ))}
+      </dl>
+
+      {topCidades.length > 0 && (
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+          <span className="shrink-0 text-xs font-medium text-muted-foreground">De onde vêm:</span>
+          {topCidades.map(([cidade, qtd]) => (
+            <button key={cidade} type="button" aria-pressed={selectedCity === cidade} onClick={() => setSelectedCity(selectedCity === cidade ? null : cidade)}
+              className={cn("inline-flex h-8 shrink-0 items-center gap-2 rounded-full px-3 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring", selectedCity === cidade ? "bg-primary text-primary-foreground" : "bg-card hover:bg-brand-soft")}>
+              {cidade} <b className="tabular-nums">{qtd}</b>
+            </button>
+          ))}
         </div>
-      </div>
+      )}
 
-      {/* STICKY HEADER CONTAINER */}
-      <div className="sticky top-0 z-40 -mx-4 px-4 py-4 bg-background/40 backdrop-blur-xl border-b border-border/10">
-        <div className="max-w-7xl mx-auto space-y-4">
-          {/* Filter & Search Bar */}
-          <div className="p-4 rounded-[2.5rem] glass-card shadow-premium overflow-hidden relative">
-            <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary via-secondary to-primary opacity-50" />
-
-            <div className="flex flex-col gap-4 w-full">
-              <div className="flex flex-row items-center justify-between gap-4 w-full">
-                <div className="flex items-center gap-3 flex-1 min-w-0 overflow-x-auto scrollbar-none py-1">
-                  <FilterButtons
-                    cities={cities}
-                    destinations={destinations}
-                    procedencias={procedencias}
-                    months={months}
-                    years={years}
-                    selectedCity={selectedCity}
-                    selectedDestination={selectedDestination}
-                    selectedProcedencia={selectedProcedencia}
-                    selectedMonth={selectedMonth}
-                    selectedYear={selectedYear}
-                    onCityChange={setSelectedCity}
-                    onDestinationChange={setSelectedDestination}
-                    onProcedenciaChange={setSelectedProcedencia}
-                    onMonthChange={setSelectedMonth}
-                    onYearChange={setSelectedYear}
-                  />
-                </div>
-
-                <div className="flex items-center gap-3 shrink-0">
-                  <Button
-                    onClick={handleShowAll}
-                    variant="outline"
-                    className="h-12 px-5 rounded-xl border-dashed border-primary/40 hover:border-primary hover:bg-primary/5 text-primary font-bold transition-all active:scale-95 whitespace-nowrap text-xs"
-                  >
-                    MOSTRAR TUDO
-                  </Button>
-
-                  <div className="flex items-center gap-3 bg-background/40 px-4 h-12 rounded-xl border border-border/10">
-                    <Users className="h-4 w-4 text-primary shrink-0" />
-                    <div className="flex flex-col">
-                      <span className="text-lg font-black font-space leading-none">{filteredPatients.length}</span>
-                      <span className="text-[6px] font-black text-muted-foreground uppercase tracking-widest whitespace-nowrap">Filtrados</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="relative group w-full">
-                <Search className="absolute left-5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground group-focus-within:text-primary transition-colors" />
+      {/* Lista com busca e filtros no próprio cabeçalho */}
+      <PatientTable
+        patients={filteredPatients}
+        onEdit={handleEdit}
+        showActions={true}
+        search={search}
+        carregando={isLoading && patients.length === 0}
+        destaque={destaque}
+        chaveFiltro={[selectedMonth, selectedYear, selectedCity, selectedDestination, selectedProcedencia].join("|")}
+        vazio={vazio}
+        cabecalho={
+          <div className="space-y-3 p-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="text-base font-semibold text-foreground">Pacientes internados</h2>
+              <span className="rounded-full bg-brand-soft px-3 py-1 text-xs font-semibold text-brand-strong tabular-nums">{filteredPatients.length} filtrados</span>
+              <div className="relative order-last w-full min-w-0 sm:order-none sm:ml-auto sm:w-72">
+                <Search aria-hidden className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
+                  aria-label="Buscar paciente"
                   placeholder="Buscar..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="pl-14 h-12 shadow-sm rounded-xl border-none bg-background/50 focus:bg-background transition-all font-bold text-sm w-full"
+                  className="pl-10 h-10 rounded-full bg-muted text-sm w-full"
                 />
               </div>
+              <Button onClick={handleShowAll} variant="outline" className="ml-auto h-10 rounded-full sm:ml-0">
+                Mostrar tudo
+              </Button>
             </div>
+            <FilterButtons
+              cities={cities}
+              destinations={destinations}
+              procedencias={procedencias}
+              months={months}
+              years={years}
+              selectedCity={selectedCity}
+              selectedDestination={selectedDestination}
+              selectedProcedencia={selectedProcedencia}
+              selectedMonth={selectedMonth}
+              selectedYear={selectedYear}
+              onCityChange={setSelectedCity}
+              onDestinationChange={setSelectedDestination}
+              onProcedenciaChange={setSelectedProcedencia}
+              onMonthChange={setSelectedMonth}
+              onYearChange={setSelectedYear}
+            />
           </div>
-
-          {/* Sticky Stats */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
-            {[
-              { title: "Total", value: stats.total, icon: Users, variant: "primary" },
-              { title: "Crianças", value: stats.childrenCount, icon: Baby, variant: "accent" },
-              { title: "UTI", value: stats.utiCount, icon: Activity, variant: "secondary" },
-              { title: "Cidades", value: stats.citiesCount, icon: Building2, variant: "primary" },
-              { title: "Casa", value: stats.residenciaCount, icon: Home, variant: "warning" },
-            ].map((stat, i) => (
-              <div key={i} className="group p-4 rounded-2xl bg-card/40 backdrop-blur-sm border border-border/20 shadow-sm flex items-center gap-3 transition-all hover:bg-card/60 hover:scale-[1.01]">
-                <div className={cn("p-2.5 rounded-xl shrink-0 shadow-indicator",
-                  stat.variant === "primary" && "bg-primary/10 text-primary",
-                  stat.variant === "secondary" && "bg-blue-500/10 text-blue-500",
-                  stat.variant === "accent" && "bg-pink-500/10 text-pink-500",
-                  stat.variant === "warning" && "bg-amber-500/10 text-amber-500",
-                )}>
-                  <stat.icon className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-2xl font-black font-space tracking-tight text-foreground">{stat.value}</p>
-                  <p className="text-[9px] text-muted-foreground font-bold uppercase tracking-widest leading-none">{stat.title}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Table Section */}
-      <div className="animate-in slide-in-from-bottom-8 duration-1000">
-        <PatientTable patients={filteredPatients} onEdit={handleEdit} showActions={true} search={search} />
-      </div>
+        }
+      />
 
       <EditPatientModal
         patient={editingPatient}
@@ -243,7 +283,6 @@ export default function InternacoesPage() {
         onClose={() => {
           setIsEditModalOpen(false)
           setEditingPatient(null)
-          setSaveResult(null)
         }}
         onSave={handleSave}
       />

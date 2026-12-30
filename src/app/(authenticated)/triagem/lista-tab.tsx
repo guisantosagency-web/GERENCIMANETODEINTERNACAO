@@ -4,22 +4,14 @@ import { useState, useEffect, useMemo } from "react"
 import { createBrowserClient } from "@supabase/ssr"
 import { 
   Search, 
-  User, 
-  CreditCard, 
-  ClipboardList, 
   CheckCircle2, 
   XCircle,
-  Calendar,
-  Filter,
-  RefreshCcw,
-  Loader2,
   Printer,
-  FileText,
   Pencil,
   Trash2,
   Plus,
   AlertTriangle,
-  Users
+  Megaphone,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -32,11 +24,19 @@ import {
   DialogFooter
 } from "@/components/ui/dialog"
 import { format, differenceInYears } from "date-fns"
-import { toast } from "sonner"
 import { useAuth } from "@/lib/auth-context"
+import { chamarTriagem } from "@/lib/chamar-triagem"
 import { useRef } from "react"
 
-import { confirmar } from "@/lib/feedback"
+import { avisar, confirmar } from "@/lib/feedback"
+import { BotaoOcupado, Listagem, SeloStatus, useDestaque } from "@/components/listagem"
+import { FOCO, Secao, campoSelect } from "@/components/central-dashboards/ui"
+import { Bloco, Grade, ICONES, PainelLateral } from "@/components/pagina"
+import { cn } from "@/lib/utils"
+import { SimNao } from "./sim-nao"
+import { FaixaStatus } from "./faixa"
+const ROTULO = "text-sm font-medium text-secondary-foreground"
+
 export default function ListaTab() {
   const supabase = useMemo(() => createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!), [])
   const [loading, setLoading] = useState(true)
@@ -47,6 +47,18 @@ export default function ListaTab() {
   const [editingRecord, setEditingRecord] = useState<any>(null)
   const [isUpdating, setIsUpdating] = useState(false)
   const { logos, user } = useAuth()
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const painelRef = useRef<HTMLDivElement>(null)
+  const [erroCarga, setErroCarga] = useState(false)
+  const [alterandoId, setAlterandoId] = useState<string | null>(null)
+  const [excluindoId, setExcluindoId] = useState<string | null>(null)
+  const [erroNome, setErroNome] = useState(false)
+  const [destaque, destacar] = useDestaque()
+
+  // Abaixo do xl o painel fica sob a lista: leva a tela até ele
+  useEffect(() => {
+    if (selectedId && window.innerWidth < 1280) painelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+  }, [selectedId])
 
   const CHECKLIST_ITEMS = [
     { id: "lab", label: "Exames de Laboratório de Análises Clínicas" },
@@ -70,30 +82,51 @@ export default function ListaTab() {
 
   const fetchRecords = async () => {
     setLoading(true)
-    const { data, error } = await supabase
-      .from("surgery_triage")
-      .select("*")
-      .order("created_at", { ascending: false })
-    
-    if (!error) setRecords(data || [])
-    setLoading(false)
+    setErroCarga(false)
+    try {
+      const { data, error } = await supabase
+        .from("surgery_triage")
+        .select("*")
+        .order("created_at", { ascending: false })
+
+      if (error) setErroCarga(true)
+      else setRecords(data || [])
+    } catch {
+      setErroCarga(true)
+    } finally {
+      setLoading(false)
+    }
   }
 
   const toggleLaunched = async (id: string, currentStatus: boolean) => {
-    const { error } = await supabase
-      .from("surgery_triage")
-      .update({ is_launched: !currentStatus })
-      .eq("id", id)
-    
-    if (!error) {
+    if (alterandoId) return
+    setAlterandoId(id)
+    try {
+      const { error } = await supabase
+        .from("surgery_triage")
+        .update({ is_launched: !currentStatus })
+        .eq("id", id)
+
+      if (error) {
+        avisar("Não foi possível atualizar o status: " + error.message, "erro")
+        return
+      }
       setRecords(prev => prev.map(r => r.id === id ? { ...r, is_launched: !currentStatus } : r))
-      toast.success(`Status atualizado para ${!currentStatus ? 'Lançado' : 'Não Lançado'}`)
+      destacar(id)
+      avisar(`Status atualizado para ${!currentStatus ? 'Lançado' : 'Não Lançado'}`, "sucesso")
+    } catch {
+      avisar("Não foi possível atualizar o status. Verifique a conexão.", "erro")
+    } finally {
+      setAlterandoId(null)
     }
   }
 
   const generateFichaPDF = (record: any) => {
     const printWindow = window.open("", "_blank")
-    if (!printWindow) return
+    if (!printWindow) {
+      avisar("Libere os pop-ups do navegador para imprimir a ficha.", "aviso")
+      return
+    }
 
     const logoSection = `
       <div style="text-align: center; margin-bottom: 5px; border-bottom: 1.5px solid #000; padding-bottom: 5px;">
@@ -232,23 +265,33 @@ export default function ListaTab() {
   const handleDelete = async (id: string) => {
     if (!(await confirmar("Deseja realmente excluir este atendimento? Esta ação não pode ser desfeita."))) return
 
-    const { error } = await supabase
-      .from("surgery_triage")
-      .delete()
-      .eq("id", id)
-    
-    if (error) {
-      toast.error("Erro ao excluir: " + error.message)
-    } else {
-      setRecords(prev => prev.filter(r => r.id !== id))
-      toast.success("Atendimento excluído com sucesso")
+    setExcluindoId(id)
+    try {
+      const { error } = await supabase
+        .from("surgery_triage")
+        .delete()
+        .eq("id", id)
+
+      if (error) {
+        avisar("Erro ao excluir: " + error.message, "erro")
+      } else {
+        setRecords(prev => prev.filter(r => r.id !== id))
+        setSelectedId(atual => atual === id ? null : atual)
+        avisar("Atendimento excluído com sucesso", "sucesso")
+      }
+    } catch {
+      avisar("Não foi possível excluir. Verifique a conexão.", "erro")
+    } finally {
+      setExcluindoId(null)
     }
   }
 
   const handleUpdate = async () => {
-    if (!editingRecord) return
+    if (!editingRecord || isUpdating) return
+    if (!editingRecord.patient_name?.trim()) { setErroNome(true); return }
     setIsUpdating(true)
-    
+
+    try {
     const { error } = await supabase
       .from("surgery_triage")
       .update({
@@ -264,13 +307,18 @@ export default function ListaTab() {
       .eq("id", editingRecord.id)
 
     if (error) {
-      toast.error("Erro ao atualizar: " + error.message)
+      avisar("Erro ao atualizar: " + error.message, "erro")
     } else {
       setRecords(prev => prev.map(r => r.id === editingRecord.id ? editingRecord : r))
-      toast.success("Atendimento atualizado com sucesso")
+      destacar(editingRecord.id)
+      avisar("Atendimento atualizado com sucesso", "sucesso")
       setEditingRecord(null)
     }
-    setIsUpdating(false)
+    } catch {
+      avisar("Não foi possível salvar. Verifique a conexão.", "erro")
+    } finally {
+      setIsUpdating(false)
+    }
   }
 
   const filteredRecords = useMemo(() => {
@@ -287,121 +335,154 @@ export default function ListaTab() {
     return v.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4")
   }
 
+  const selecionado = records.find(r => r.id === selectedId)
+  const lancados = records.filter(r => r.is_launched).length
+
+  const statusDe = (lancado: boolean) => lancado
+    ? { rotulo: "Lançado no sistema", tom: "sucesso" as const }
+    : { rotulo: "Aguardando lançamento", tom: "atencao" as const }
+
+  const acoes = (record: any) => [
+    { rotulo: "Chamar no painel", icon: Megaphone, onClick: () => chamarTriagem(record.patient_name) },
+    { rotulo: "Editar", icon: Pencil, onClick: () => { setErroNome(false); setEditingRecord(JSON.parse(JSON.stringify(record))) } },
+    { rotulo: "Imprimir", icon: Printer, onClick: () => handlePrint(record) },
+    { rotulo: record.is_launched ? "Marcar não lançado" : "Marcar lançado", icon: record.is_launched ? XCircle : CheckCircle2, ocupado: alterandoId === record.id, desabilitado: !!alterandoId, onClick: () => toggleLaunched(record.id, record.is_launched) },
+    { rotulo: "Excluir", icon: Trash2, perigo: true, ocupado: excluindoId === record.id, desabilitado: !!excluindoId, onClick: () => handleDelete(record.id) },
+  ]
+
   return (
-    <div className="space-y-10 animate-in fade-in slide-in-from-bottom-8 duration-700 pb-24">
-      {/* Search & Header Section - Premium Glassmorphism */}
-      <div className="bg-white/80 backdrop-blur-xl p-10 rounded-[3.5rem] shadow-[0_32px_64px_-15px_rgba(0,0,0,0.05)] border border-white/40 flex flex-col md:flex-row items-center justify-between gap-8">
-        <div className="flex-1 w-full relative group">
-          <Input 
-            placeholder="BUSCAR PACIENTE POR NOME OU CPF..." 
-            value={searchTerm}
-            onChange={e => setSearchTerm(e.target.value)}
-            className="pl-16 h-16 bg-slate-50/50 border-none rounded-[1.8rem] text-sm font-bold uppercase tracking-wide shadow-inner focus:ring-4 focus:ring-emerald-500/10 placeholder:text-slate-300 transition-all"
+    <div className="space-y-4">
+      <Grade>
+        <Bloco largura={8}>
+          <Secao icon={ICONES.triagem} titulo="Fichas de triagem" detalhe={`${filteredRecords.length} registros`} acao={
+            <div className="relative w-full sm:w-72">
+              <Search aria-hidden className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                aria-label="Buscar paciente por nome ou CPF"
+                placeholder="Buscar paciente por nome ou CPF"
+                value={searchTerm}
+                onChange={e => setSearchTerm(e.target.value)}
+                className="h-10 rounded-full pl-10 bg-muted border-transparent"
+              />
+            </div>
+          }>
+            {!loading && !(erroCarga && records.length === 0) ? (
+              <FaixaStatus
+                rotulo="Resumo das fichas"
+                className="@lg:grid-cols-3"
+                itens={[
+                  { titulo: "Fichas registradas", valor: records.length, icon: ICONES.triagem },
+                  { titulo: "Lançadas no sistema", valor: lancados, icon: ICONES.concluido },
+                  { titulo: "Aguardando lançamento", valor: records.length - lancados, icon: ICONES.pendente },
+                ]}
+              />
+            ) : null}
+          </Secao>
+          <Listagem
+            rotulo="Fichas de triagem"
+            itens={filteredRecords}
+            chave={(r) => String(r.id)}
+            nome={(r) => r.patient_name}
+            meta={(r) => [maskCPF(r.cpf) || r.sus, r.data_nascimento ? `${differenceInYears(new Date(), new Date(r.data_nascimento))} anos` : ""].filter(Boolean).join(" · ")}
+            ordenarPorNome
+            colunas={[{ id: "data", titulo: "Registro", valor: (r) => r.created_at, celula: (r) => format(new Date(r.created_at), "dd/MM/yyyy") }]}
+            status={(r) => statusDe(r.is_launched)}
+            acoes={acoes}
+            onAbrir={(r) => setSelectedId(r.id === selectedId ? null : r.id)}
+            selecionado={selectedId}
+            destaque={destaque}
+            porPagina={15}
+            chaveFiltro={searchTerm}
+            carregando={loading}
+            erro={erroCarga}
+            onTentarNovamente={fetchRecords}
+            vazio={{
+              titulo: searchTerm ? "Nenhum paciente encontrado" : "Nenhuma ficha registrada",
+              dica: searchTerm ? "Tente ajustar sua busca." : "As fichas salvas no Checklist aparecem aqui.",
+              icon: ICONES.buscar,
+              filtros: searchTerm ? [`Busca: ${searchTerm}`] : [],
+              acao: searchTerm ? { rotulo: "Limpar busca", onClick: () => setSearchTerm("") } : undefined,
+            }}
           />
-          <Search className="absolute left-6 top-1/2 -translate-y-1/2 h-6 w-6 text-slate-300 group-focus-within:text-emerald-500 transition-colors" />
-        </div>
-        
-        <div className="flex items-center gap-6 shrink-0 bg-slate-50/50 p-4 rounded-[2rem] border border-slate-100/50">
-          <div className="p-4 bg-emerald-500 text-white rounded-2xl shadow-lg shadow-emerald-500/20">
-            <Users className="h-6 w-6" />
-          </div>
-          <div className="pr-6">
-            <p className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Registros</p>
-            <p className="text-2xl font-black font-space text-slate-800">{filteredRecords.length}</p>
-          </div>
-        </div>
-      </div>
+        </Bloco>
 
-      {/* Modern List View - Premium Cards */}
-      <div className="grid grid-cols-1 gap-6">
-        {loading ? (
-          Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="h-32 bg-white rounded-[2.5rem] animate-pulse" />
-          ))
-        ) : filteredRecords.length === 0 ? (
-          <div className="bg-white p-20 rounded-[4rem] flex flex-col items-center justify-center text-center space-y-6 border border-dashed border-slate-200">
-            <div className="p-8 bg-slate-50 rounded-full">
-              <Search className="h-12 w-12 text-slate-200" />
-            </div>
-            <div>
-              <p className="text-xl font-black text-slate-800 uppercase tracking-tight">Nenhum paciente encontrado</p>
-              <p className="text-sm font-medium text-slate-400 mt-2">Tente ajustar sua busca ou filtros</p>
-            </div>
-          </div>
-        ) : (
-          filteredRecords.map((record) => (
-            <div key={record.id} className="group bg-white rounded-[2.5rem] p-8 shadow-[0_15px_30px_-10px_rgba(0,0,0,0.03)] hover:shadow-2xl hover:shadow-emerald-500/5 hover:-translate-y-1 transition-all duration-500 border border-slate-50 relative overflow-hidden">
-              <div className="absolute right-0 top-0 w-24 h-24 bg-emerald-500/5 rounded-bl-[4rem] group-hover:bg-emerald-500/10 transition-colors" />
-              
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-8 relative z-10">
-                <div className="flex items-center gap-8">
-                  <div className={`h-16 w-16 rounded-[1.5rem] flex items-center justify-center text-xl font-black text-white shadow-xl ${record.is_launched ? 'bg-emerald-500 shadow-emerald-500/20' : 'bg-slate-300 shadow-slate-300/20'}`}>
-                    {record.patient_name[0]}
-                  </div>
-                  <div>
-                    <h4 className="text-lg font-black text-slate-800 uppercase tracking-tight group-hover:text-emerald-600 transition-colors">{record.patient_name}</h4>
-                    <div className="flex flex-wrap items-center gap-4 mt-2">
-                      <p className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-2">
-                        <CreditCard className="h-3 w-3" /> {maskCPF(record.cpf) || record.sus}
-                      </p>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-2">
-                        <Calendar className="h-3 w-3" /> {format(new Date(record.created_at), 'dd/MM/yyyy')}
-                      </p>
-                      {record.data_nascimento && (
-                        <span className="bg-emerald-50 text-emerald-600 px-3 py-1 rounded-full text-[8px] font-black border border-emerald-100">
-                          {differenceInYears(new Date(), new Date(record.data_nascimento))} ANOS
+        {!selecionado && (
+          <Bloco largura={4} className="md:col-span-12 xl:col-span-4 xl:sticky xl:top-20">
+            <Secao icon={ICONES.pendente} titulo="Aguardando lançamento" detalhe="Toque para abrir a ficha">
+              {records.some(r => !r.is_launched) ? (
+                <ul className="space-y-2">
+                  {records.filter(r => !r.is_launched).slice(0, 6).map(r => (
+                    <li key={r.id}>
+                      <button type="button" onClick={() => setSelectedId(r.id)} className={cn("flex w-full items-center gap-3 rounded-2xl bg-muted p-3 text-left hover:bg-brand-soft", FOCO)}>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold text-foreground">{r.patient_name}</span>
+                          <span className="block text-xs text-muted-foreground">{format(new Date(r.created_at), "dd/MM/yyyy")}</span>
                         </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-6">
-                  {/* Status Indicator */}
-                  <div className="px-6 py-3 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-3">
-                    <div className={`h-2.5 w-2.5 rounded-full animate-pulse ${record.is_launched ? 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.5)]' : 'bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.5)]'}`} />
-                    <span className="text-[10px] font-black uppercase text-slate-500 tracking-wider">
-                      {record.is_launched ? 'Lançado no Sistema' : 'Aguardando Lançamento'}
-                    </span>
-                  </div>
-
-                  {/* Action Buttons */}
-                  <div className="flex items-center gap-2">
-                    <button 
-                      onClick={() => setEditingRecord(JSON.parse(JSON.stringify(record)))}
-                      className="p-4 bg-slate-50 text-slate-400 hover:bg-emerald-500 hover:text-white rounded-2xl transition-all shadow-sm hover:shadow-lg hover:shadow-emerald-500/20"
-                      title="Editar Atendimento"
-                    >
-                      <Pencil className="h-5 w-5" />
-                    </button>
-                    <button 
-                      onClick={() => handlePrint(record)}
-                      className="p-4 bg-slate-50 text-slate-400 hover:bg-indigo-500 hover:text-white rounded-2xl transition-all shadow-sm hover:shadow-lg hover:shadow-indigo-500/20"
-                      title="Imprimir Ficha"
-                    >
-                      <Printer className="h-5 w-5" />
-                    </button>
-                    <button 
-                      onClick={() => toggleLaunched(record.id, record.is_launched)}
-                      className={`p-4 rounded-2xl transition-all shadow-sm hover:shadow-lg ${record.is_launched ? 'bg-red-50 text-red-400 hover:bg-red-500 hover:text-white hover:shadow-red-500/20' : 'bg-emerald-50 text-emerald-500 hover:bg-emerald-600 hover:text-white hover:shadow-emerald-500/20'}`}
-                      title={record.is_launched ? 'Marcar como NÃO Lançado' : 'Marcar como LANÇADO'}
-                    >
-                      {record.is_launched ? <XCircle className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}
-                    </button>
-                    <button 
-                      onClick={() => handleDelete(record.id)}
-                      className="p-4 bg-red-50 text-red-400 hover:bg-red-500 hover:text-white rounded-2xl transition-all shadow-sm hover:shadow-lg hover:shadow-red-500/20"
-                      title="Excluir Registro"
-                    >
-                      <Trash2 className="h-5 w-5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ))
+                        <span aria-hidden className="h-8 w-8 shrink-0 grid place-items-center rounded-full bg-card"><ICONES.avancar className="h-4 w-4" /></span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-sm text-muted-foreground">{loading ? "Carregando..." : "Nenhuma ficha pendente."}</p>}
+            </Secao>
+          </Bloco>
         )}
-      </div>
+
+        {selecionado && (
+          <Bloco largura={4} className="md:col-span-12 xl:col-span-4 xl:sticky xl:top-20">
+            <div ref={painelRef} className="scroll-mt-20">
+              <PainelLateral className="xl:static" icon={ICONES.paciente} titulo={selecionado.patient_name} detalhe={`Registrado em ${format(new Date(selecionado.created_at), 'dd/MM/yyyy')}`} onFechar={() => setSelectedId(null)} rodape={acoes(selecionado).map(a => (
+                <BotaoOcupado key={a.rotulo} variant="outline" size="sm" ocupado={!!a.ocupado} textoOcupado="Aguarde..." disabled={a.desabilitado} onClick={a.onClick} className={cn(a.perigo && "text-destructive hover:text-destructive")}>
+                  <a.icon aria-hidden /> {a.rotulo}
+                </BotaoOcupado>
+              ))}>
+                <SeloStatus {...statusDe(selecionado.is_launched)} />
+                  <dl className="grid grid-cols-2 gap-3">
+                    {[
+                      ["CPF", maskCPF(selecionado.cpf)],
+                      ["CNS", selecionado.sus],
+                      ["Contato", selecionado.contato],
+                      ["Tipagem", selecionado.tipagem_sanguinea],
+                      ["Médico", selecionado.medico],
+                      ["Responsável", selecionado.recepcionista],
+                    ].map(([rotulo, valor]) => (
+                      <div key={rotulo} className="min-w-0">
+                        <dt className="text-xs text-muted-foreground">{rotulo}</dt>
+                        <dd className="text-sm font-medium text-foreground tabular-nums break-words">{valor || "—"}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <div className="border-t pt-3">
+                    <h3 className="mb-2 text-sm font-semibold text-foreground">Itens marcados como Sim</h3>
+                    {CHECKLIST_ITEMS.some(i => selecionado.checklist_data?.[i.id]?.sim) ? (
+                      <ul className="space-y-2">
+                        {CHECKLIST_ITEMS.filter(i => selecionado.checklist_data?.[i.id]?.sim).map(i => {
+                          const item = selecionado.checklist_data[i.id]
+                          const motivos = (item.entries || [{ motivo: item.motivo }]).map((e: any) => e.motivo).filter(Boolean)
+                          return (
+                            <li key={i.id} className="flex gap-2 text-sm">
+                              <ICONES.confirmar aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                              <span className="min-w-0 break-words"><span className="font-medium text-foreground">{i.label}</span>{motivos.length > 0 && <span className="block text-xs text-muted-foreground">{motivos.join("; ")}</span>}</span>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    ) : <p className="text-sm text-muted-foreground">Nenhum item marcado.</p>}
+                  </div>
+                  {selecionado.checklist_data?.faz_uso_anticoagulantes && (
+                    <p className="flex gap-2 text-sm font-semibold text-destructive"><ICONES.alerta aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />Usa anticoagulantes{selecionado.checklist_data.faz_uso_anticoagulantes_desc ? `: ${selecionado.checklist_data.faz_uso_anticoagulantes_desc}` : ""}</p>
+                  )}
+                  {selecionado.obs && (
+                    <div className="border-t pt-3">
+                      <h3 className="mb-1 text-sm font-semibold text-foreground">Observações</h3>
+                      <p className="text-sm text-muted-foreground break-words whitespace-pre-line">{selecionado.obs}</p>
+                    </div>
+                  )}
+              </PainelLateral>
+            </div>
+          </Bloco>
+        )}
+      </Grade>
 
       {/* Hidden Print Content */}
       {printingRecord && (
@@ -527,65 +608,45 @@ export default function ListaTab() {
 
       {/* Edit Modal */}
       <Dialog open={!!editingRecord} onOpenChange={(o) => !o && setEditingRecord(null)}>
-        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto rounded-[3rem] border-none shadow-2xl p-0 overflow-hidden">
-          <div className="p-10 space-y-8">
-            <DialogHeader>
-              <DialogTitle className="text-2xl font-black uppercase tracking-tight flex items-center gap-4">
-                <div className="p-3 bg-blue-500 rounded-xl text-white"><Pencil className="h-6 w-6" /></div>
-                Editar Ficha de Triagem
-              </DialogTitle>
-            </DialogHeader>
+        <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto bg-card p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle className="flex items-center justify-center sm:justify-start gap-2">
+              <Pencil aria-hidden className="h-4 w-4 text-muted-foreground" /> Editar ficha de triagem
+            </DialogTitle>
+          </DialogHeader>
 
-            {editingRecord && (
-              <div className="space-y-8">
-                <div className="flex justify-between items-center bg-amber-50 p-6 rounded-[2rem] border border-amber-100">
-                  <div className="flex items-center gap-4 text-amber-700">
-                    <AlertTriangle className="h-6 w-6" />
-                    <div>
-                      <p className="text-[10px] font-black uppercase tracking-widest">Atenção</p>
-                      <p className="text-sm font-bold">As alterações serão salvas diretamente no banco de dados.</p>
-                    </div>
+          {editingRecord && (
+            <div className="space-y-5 min-w-0">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                <p className="flex items-center gap-2 text-sm">
+                  <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" />
+                  Atenção: as alterações serão salvas diretamente no banco de dados.
+                </p>
+                <Button onClick={() => generateFichaPDF(editingRecord)} variant="outline" size="sm">
+                  <Printer aria-hidden /> Pré-visualizar impressão
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <Label className={ROTULO}>Nome do paciente</Label>
+                    <Input aria-label="Nome do paciente" aria-invalid={erroNome} value={editingRecord.patient_name} onChange={e => { setErroNome(false); setEditingRecord({...editingRecord, patient_name: e.target.value}) }} className="h-10 bg-card" />
+                    {erroNome && <p role="alert" className="text-xs font-medium text-destructive">Informe o nome do paciente.</p>}
                   </div>
-                  <Button 
-                    onClick={() => generateFichaPDF(editingRecord)}
-                    variant="outline" 
-                    className="h-12 px-6 rounded-xl border-amber-200 text-amber-700 hover:bg-amber-100 gap-2 font-black uppercase text-[10px]"
-                  >
-                    <Printer className="h-4 w-4" /> Pré-visualizar Impressão
-                  </Button>
-                </div>
-                {/* Basic Info */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 p-8 bg-slate-50 rounded-[2rem]">
-                  <div className="space-y-2">
-                    <Label className="uppercase text-[9px] font-black text-slate-400 ml-4">Nome do Paciente</Label>
-                    <Input 
-                      value={editingRecord.patient_name}
-                      onChange={e => setEditingRecord({...editingRecord, patient_name: e.target.value})}
-                      className="h-14 font-bold rounded-2xl border-slate-200"
-                    />
+                  <div className="space-y-1.5">
+                    <Label className={ROTULO}>CPF</Label>
+                    <Input value={editingRecord.cpf} onChange={e => setEditingRecord({...editingRecord, cpf: e.target.value})} className="h-10 bg-card" />
                   </div>
-                  <div className="space-y-2">
-                    <Label className="uppercase text-[9px] font-black text-slate-400 ml-4">CPF</Label>
-                    <Input 
-                      value={editingRecord.cpf}
-                      onChange={e => setEditingRecord({...editingRecord, cpf: e.target.value})}
-                      className="h-14 font-bold rounded-2xl border-slate-200"
-                    />
+                  <div className="space-y-1.5">
+                    <Label className={ROTULO}>SUS</Label>
+                    <Input value={editingRecord.sus} onChange={e => setEditingRecord({...editingRecord, sus: e.target.value})} className="h-10 bg-card" />
                   </div>
-                  <div className="space-y-2">
-                    <Label className="uppercase text-[9px] font-black text-slate-400 ml-4">SUS</Label>
-                    <Input 
-                      value={editingRecord.sus}
-                      onChange={e => setEditingRecord({...editingRecord, sus: e.target.value})}
-                      className="h-14 font-bold rounded-2xl border-slate-200"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label className="uppercase text-[9px] font-black text-slate-400 ml-4">Tipagem Sanguínea</Label>
-                    <select 
+                  <div className="space-y-1.5">
+                    <Label className={ROTULO}>Tipagem sanguínea</Label>
+                    <select
                       value={editingRecord.tipagem_sanguinea}
                       onChange={e => setEditingRecord({...editingRecord, tipagem_sanguinea: e.target.value})}
-                      className="w-full h-14 bg-white border border-slate-200 rounded-2xl px-6 font-bold"
+                      className={cn(campoSelect, "h-10 w-full max-w-none")}
                     >
                       <option value="">Selecione...</option>
                       <option value="A+">A+</option>
@@ -598,171 +659,140 @@ export default function ListaTab() {
                       <option value="O-">O-</option>
                     </select>
                   </div>
-                  <div className="space-y-2">
-                    <Label className="uppercase text-[9px] font-black text-slate-400 ml-4">Contato</Label>
-                    <Input 
-                      value={editingRecord.contato}
-                      onChange={e => setEditingRecord({...editingRecord, contato: e.target.value})}
-                      className="h-14 font-bold rounded-2xl border-slate-200"
-                    />
+                  <div className="space-y-1.5">
+                    <Label className={ROTULO}>Contato</Label>
+                    <Input value={editingRecord.contato} onChange={e => setEditingRecord({...editingRecord, contato: e.target.value})} className="h-10 bg-card" />
                   </div>
-                  <div className="space-y-2">
-                    <Label className="uppercase text-[9px] font-black text-slate-400 ml-4">Data de Nascimento</Label>
-                    <div className="relative">
-                      <Input 
-                        type="date"
-                        value={editingRecord.data_nascimento}
-                        onChange={e => setEditingRecord({...editingRecord, data_nascimento: e.target.value})}
-                        className="h-14 font-bold rounded-2xl border-slate-200 shadow-inner"
-                      />
+                  <div className="space-y-1.5">
+                    <Label className={ROTULO}>Data de nascimento</Label>
+                    <div className="flex items-center gap-2">
+                      <Input type="date" value={editingRecord.data_nascimento} onChange={e => setEditingRecord({...editingRecord, data_nascimento: e.target.value})} className="h-10 bg-card" />
                       {editingRecord.data_nascimento && (
-                        <div className="absolute right-4 top-1/2 -translate-y-1/2 px-3 py-1 bg-emerald-500 text-white rounded-lg text-[9px] font-black uppercase">
+                        <span className="shrink-0 text-sm text-muted-foreground tabular-nums">
                           {differenceInYears(new Date(), new Date(editingRecord.data_nascimento))} anos
-                        </div>
+                        </span>
                       )}
                     </div>
                   </div>
-                </div>
+              </div>
 
-                {/* Checklist */}
-                <div className="grid grid-cols-1 gap-4">
-                  {CHECKLIST_ITEMS.map((item) => {
-                    const data = editingRecord.checklist_data[item.id] || { sim: false, entries: [{ motivo: "" }] }
-                    if (!data.entries) {
-                      data.entries = [{ motivo: data.motivo || "" }]
-                    }
+              {/* Checklist */}
+              <div className="space-y-3">
+                {CHECKLIST_ITEMS.map((item) => {
+                  const data = editingRecord.checklist_data[item.id] || { sim: false, entries: [{ motivo: "" }] }
+                  if (!data.entries) {
+                    data.entries = [{ motivo: data.motivo || "" }]
+                  }
 
-                    return (
-                      <div key={item.id} className="p-8 bg-white border border-slate-100 rounded-[2.5rem] space-y-6 shadow-sm hover:shadow-md transition-shadow">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-4">
-                            <div className={`p-2 rounded-lg ${data.sim ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-400'}`}>
-                              <ClipboardList className="h-5 w-5" />
-                            </div>
-                            <span className="text-xs font-black uppercase text-slate-700 tracking-tight">{item.label}</span>
-                          </div>
-                          <div className="flex bg-slate-100 p-1 rounded-xl">
-                            <button 
-                              onClick={() => {
-                                const newChecklist = { ...editingRecord.checklist_data }
-                                newChecklist[item.id] = { ...data, sim: true }
-                                setEditingRecord({ ...editingRecord, checklist_data: newChecklist })
-                              }}
-                              className={`px-4 py-2 rounded-lg text-[9px] font-black transition-all ${data.sim ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/20' : 'text-slate-400'}`}
-                            >SIM</button>
-                            <button 
-                              onClick={() => {
-                                const newChecklist = { ...editingRecord.checklist_data }
-                                newChecklist[item.id] = { ...data, sim: false }
-                                setEditingRecord({ ...editingRecord, checklist_data: newChecklist })
-                              }}
-                              className={`px-4 py-2 rounded-lg text-[9px] font-black transition-all ${!data.sim ? 'bg-red-500 text-white shadow-lg shadow-red-500/20' : 'text-slate-400'}`}
-                            >NÃO</button>
-                          </div>
-                        </div>
-                        
-                        <div className="space-y-4 pt-4 border-t border-slate-50">
-                          {data.entries.map((entry: any, entryIdx: number) => (
-                            <div key={entryIdx} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end bg-slate-50/50 p-4 rounded-2xl relative group">
-                              <div className="md:col-span-11 space-y-1">
-                                <Label className="text-[9px] font-black uppercase text-slate-400 ml-2">Motivo / Descrição</Label>
-                                <Input 
-                                  placeholder="Descreva o motivo..."
-                                  value={entry.motivo || ""}
-                                  onChange={e => {
-                                    const newChecklist = { ...editingRecord.checklist_data }
-                                    const newEntries = [...data.entries]
-                                    newEntries[entryIdx] = { ...entry, motivo: e.target.value }
-                                    newChecklist[item.id] = { ...data, entries: newEntries }
-                                    setEditingRecord({ ...editingRecord, checklist_data: newChecklist })
-                                  }}
-                                  className="h-12 rounded-xl bg-white border-none shadow-sm font-bold text-xs"
-                                />
-                              </div>
-                              <div className="md:col-span-1 flex justify-center pb-1">
-                                <Button 
-                                  variant="ghost" 
-                                  size="icon" 
-                                  disabled={data.entries.length <= 1}
-                                  onClick={() => {
-                                    const newChecklist = { ...editingRecord.checklist_data }
-                                    const newEntries = [...data.entries]
-                                    newEntries.splice(entryIdx, 1)
-                                    newChecklist[item.id] = { ...data, entries: newEntries }
-                                    setEditingRecord({ ...editingRecord, checklist_data: newChecklist })
-                                  }}
-                                  className="h-10 w-10 text-red-300 hover:text-red-500 hover:bg-red-50"
-                                >
-                                  <Trash2 className="h-5 w-5" />
-                                </Button>
-                              </div>
-                            </div>
-                          ))}
-                          <Button 
-                            variant="outline" 
-                            onClick={() => {
-                              const newChecklist = { ...editingRecord.checklist_data }
-                              const newEntries = [...data.entries, { motivo: "" }]
-                              newChecklist[item.id] = { ...data, entries: newEntries }
-                              setEditingRecord({ ...editingRecord, checklist_data: newChecklist })
-                            }}
-                            className="w-full h-12 border-dashed border-2 bg-slate-50/50 hover:bg-emerald-50 hover:border-emerald-200 text-emerald-500 font-black uppercase text-[9px] tracking-widest rounded-xl transition-all"
-                          >
-                            <Plus className="h-4 w-4 mr-2" /> Adicionar Detalhe
-                          </Button>
-                        </div>
-                      </div>
-                    )
-                  })}
-                  <div className="p-8 bg-red-50 rounded-[2.5rem] space-y-4 border border-red-100">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-4">
-                        <AlertTriangle className="h-6 w-6 text-red-500" />
-                        <span className="text-xs font-black uppercase text-slate-700">Faz uso de anticoagulantes?</span>
-                      </div>
-                      <div className="flex bg-slate-200 p-1 rounded-xl">
-                        <button 
-                          onClick={() => setEditingRecord({...editingRecord, checklist_data: {...editingRecord.checklist_data, faz_uso_anticoagulantes: true}})}
-                          className={`px-6 py-2 rounded-lg text-[9px] font-black transition-all ${editingRecord.checklist_data.faz_uso_anticoagulantes ? 'bg-red-500 text-white shadow-lg' : 'text-slate-500'}`}
-                        >SIM</button>
-                        <button 
-                          onClick={() => setEditingRecord({...editingRecord, checklist_data: {...editingRecord.checklist_data, faz_uso_anticoagulantes: false}})}
-                          className={`px-6 py-2 rounded-lg text-[9px] font-black transition-all ${!editingRecord.checklist_data.faz_uso_anticoagulantes ? 'bg-slate-400 text-white' : 'text-slate-500'}`}
-                        >NÃO</button>
-                      </div>
-                    </div>
-                    {editingRecord.checklist_data.faz_uso_anticoagulantes && (
-                      <div className="animate-in fade-in slide-in-from-top-2 duration-300">
-                        <Label className="text-[9px] font-black uppercase text-slate-400 ml-2">Descrição do Uso</Label>
-                        <Input 
-                          placeholder="Descreva o medicamento e dosagem..."
-                          value={editingRecord.checklist_data.faz_uso_anticoagulantes_desc || ""}
-                          onChange={e => setEditingRecord({...editingRecord, checklist_data: {...editingRecord.checklist_data, faz_uso_anticoagulantes_desc: e.target.value.toUpperCase()}})}
-                          className="h-12 bg-white rounded-xl border-red-100 shadow-sm font-bold text-xs"
+                  return (
+                    <div key={item.id} className="rounded-lg border p-3 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-foreground">{item.label}</span>
+                        <SimNao
+                          rotulo={item.label}
+                          sim={!!data.sim}
+                          onChange={v => {
+                            const newChecklist = { ...editingRecord.checklist_data }
+                            newChecklist[item.id] = { ...data, sim: v }
+                            setEditingRecord({ ...editingRecord, checklist_data: newChecklist })
+                          }}
                         />
                       </div>
-                    )}
-                  </div>
-                </div>
 
-                <div className="space-y-2">
-                  <Label className="uppercase text-[9px] font-black text-slate-400 ml-4">Observações Adicionais</Label>
-                  <textarea 
-                    value={editingRecord.obs}
-                    onChange={e => setEditingRecord({...editingRecord, obs: e.target.value})}
-                    className="w-full h-24 p-4 bg-slate-50 border-none rounded-[1.5rem] text-sm resize-none shadow-inner"
-                  />
+                      <div className="space-y-2">
+                        {data.entries.map((entry: any, entryIdx: number) => (
+                          <div key={entryIdx} className="flex items-center gap-2">
+                            <Input
+                              aria-label={`Motivo ou descrição: ${item.label}`}
+                              placeholder="Motivo / descrição"
+                              value={entry.motivo || ""}
+                              onChange={e => {
+                                const newChecklist = { ...editingRecord.checklist_data }
+                                const newEntries = [...data.entries]
+                                newEntries[entryIdx] = { ...entry, motivo: e.target.value }
+                                newChecklist[item.id] = { ...data, entries: newEntries }
+                                setEditingRecord({ ...editingRecord, checklist_data: newChecklist })
+                              }}
+                              className="h-10 bg-card flex-1"
+                            />
+                            <Button
+                              variant="outline"
+                              size="icon"
+                              aria-label={`Remover detalhe de ${item.label}`}
+                              title="Remover detalhe"
+                              disabled={data.entries.length <= 1}
+                              onClick={() => {
+                                const newChecklist = { ...editingRecord.checklist_data }
+                                const newEntries = [...data.entries]
+                                newEntries.splice(entryIdx, 1)
+                                newChecklist[item.id] = { ...data, entries: newEntries }
+                                setEditingRecord({ ...editingRecord, checklist_data: newChecklist })
+                              }}
+                              className="size-10 text-destructive"
+                            >
+                              <Trash2 aria-hidden />
+                            </Button>
+                          </div>
+                        ))}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            const newChecklist = { ...editingRecord.checklist_data }
+                            const newEntries = [...data.entries, { motivo: "" }]
+                            newChecklist[item.id] = { ...data, entries: newEntries }
+                            setEditingRecord({ ...editingRecord, checklist_data: newChecklist })
+                          }}
+                          className="text-muted-foreground"
+                        >
+                          <Plus aria-hidden /> Adicionar detalhe
+                        </Button>
+                      </div>
+                    </div>
+                  )
+                })}
+
+                <div className="rounded-lg border p-3 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <AlertTriangle aria-hidden className={cn("h-4 w-4", editingRecord.checklist_data.faz_uso_anticoagulantes ? "text-destructive" : "text-muted-foreground")} />
+                      Faz uso de anticoagulantes?
+                    </span>
+                    <SimNao
+                      rotulo="Uso de anticoagulantes"
+                      sim={!!editingRecord.checklist_data.faz_uso_anticoagulantes}
+                      onChange={v => setEditingRecord({...editingRecord, checklist_data: {...editingRecord.checklist_data, faz_uso_anticoagulantes: v}})}
+                    />
+                  </div>
+                  {editingRecord.checklist_data.faz_uso_anticoagulantes && (
+                    <div className="space-y-1.5">
+                      <Label className={ROTULO}>Descrição do uso</Label>
+                      <Input
+                        placeholder="Medicamento e dosagem"
+                        value={editingRecord.checklist_data.faz_uso_anticoagulantes_desc || ""}
+                        onChange={e => setEditingRecord({...editingRecord, checklist_data: {...editingRecord.checklist_data, faz_uso_anticoagulantes_desc: e.target.value.toUpperCase()}})}
+                        className="h-10 bg-card"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
-            )}
 
-            <DialogFooter className="flex gap-4">
-              <Button onClick={() => setEditingRecord(null)} variant="outline" className="h-14 px-8 rounded-2xl font-black uppercase text-xs">Cancelar</Button>
-              <Button onClick={handleUpdate} disabled={isUpdating} className="h-14 px-10 bg-emerald-500 hover:bg-emerald-600 text-white rounded-2xl font-black uppercase text-xs shadow-lg shadow-emerald-500/20">
-                {isUpdating ? <Loader2 className="h-5 w-5 animate-spin" /> : "Salvar Alterações"}
-              </Button>
-            </DialogFooter>
-          </div>
+              <div className="space-y-1.5">
+                <Label className={ROTULO}>Observações adicionais</Label>
+                <textarea
+                  value={editingRecord.obs}
+                  onChange={e => setEditingRecord({...editingRecord, obs: e.target.value})}
+                  className={cn("w-full h-24 rounded-md border border-input bg-card p-3 text-sm resize-y", FOCO)}
+                />
+              </div>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button onClick={() => setEditingRecord(null)} variant="outline">Cancelar</Button>
+            <BotaoOcupado onClick={handleUpdate} ocupado={isUpdating}>Salvar alterações</BotaoOcupado>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

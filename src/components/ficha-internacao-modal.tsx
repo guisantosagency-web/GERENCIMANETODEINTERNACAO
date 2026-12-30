@@ -7,9 +7,12 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { FileText, Printer, UserCircle, Loader2 } from "lucide-react"
+import { Secao } from "@/components/central-dashboards/ui"
+import { Selo, ICONES } from "@/components/pagina"
 import type { Patient } from "@/lib/data"
 import { useAuth } from "@/lib/auth-context"
 import { createClient } from "@/lib/supabase/client"
+import { avisar, confirmar } from "@/lib/feedback"
 
 interface FichaInternacaoModalProps {
   patient: Patient
@@ -95,7 +98,7 @@ export function FichaInternacaoModal({ patient }: FichaInternacaoModalProps) {
     }
   }
 
-  const saveFichaData = async () => {
+  const saveFichaData = async (): Promise<boolean> => {
     setSaving(true)
     try {
       const supabase = createClient()
@@ -127,7 +130,7 @@ export function FichaInternacaoModal({ patient }: FichaInternacaoModalProps) {
       }
 
       // Sincronizar com o registro do paciente
-      await updatePatient({
+      const paciente = await updatePatient({
         ...patient,
         mae: formData.mae,
         pai: formData.pai,
@@ -142,20 +145,30 @@ export function FichaInternacaoModal({ patient }: FichaInternacaoModalProps) {
       })
 
       if (fichaId) {
-        await supabase
+        const { error } = await supabase
           .from("fichas_internacao")
           .update(fichaData)
           .eq("id", fichaId)
+        if (error) throw error
       } else {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from("fichas_internacao")
           .insert(fichaData)
           .select("id")
           .single()
+        if (error) throw error
         if (data) setFichaId(data.id)
       }
+      if (!paciente.success) {
+        avisar(`Não foi possível atualizar o cadastro do paciente: ${paciente.message}`, "erro")
+        return false
+      }
+      avisar("Ficha salva.", "sucesso")
+      return true
     } catch (err) {
       console.error("Erro ao salvar ficha:", err)
+      avisar("Não foi possível salvar a ficha.", "erro")
+      return false
     } finally {
       setSaving(false)
     }
@@ -505,141 +518,146 @@ export function FichaInternacaoModal({ patient }: FichaInternacaoModalProps) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-8 w-8 text-primary hover:bg-primary/10">
+        <Button variant="ghost" size="icon" className="h-9 w-9" aria-label="Ficha de internação" title="Ficha de internação">
           <FileText className="h-4 w-4" />
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[800px] max-h-[90vh] overflow-y-auto p-0">
-        <DialogHeader className="px-6 py-4 border-bottom bg-muted/30 sticky top-0 z-10">
-          <DialogTitle className="flex items-center gap-2">
-            <FileText className="h-5 w-5 text-primary" />
+      <DialogContent className="sm:max-w-5xl max-h-[90dvh] overflow-y-auto gap-0 p-0 rounded-2xl">
+        <DialogHeader className="px-6 py-4 border-b bg-card sticky top-0 z-10">
+          <DialogTitle className="flex items-center gap-3">
+            <Selo icon={ICONES.formulario} />
             Ficha de Internação
           </DialogTitle>
         </DialogHeader>
 
-        <div className="p-6 space-y-6">
+        <div className="grid grid-cols-12 gap-4 items-start p-4 sm:p-6">
+          <aside aria-label="Resumo da internação" className="col-span-12 lg:col-span-4 lg:order-2 min-w-0 space-y-3 rounded-2xl border bg-muted/40 p-4">
           {/* Dados do Paciente */}
           <section className="space-y-4">
-            <div className="bg-blue-100 text-blue-800 px-4 py-2 rounded-lg font-bold text-sm uppercase">Dados do Paciente</div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-sm px-2">
-              <div className="flex flex-col"><span className="text-muted-foreground font-semibold uppercase text-[10px]">Prontuário:</span><span className="font-bold">{patient.prontuario}</span></div>
-              <div className="flex flex-col"><span className="text-muted-foreground font-semibold uppercase text-[10px]">Cartão SUS:</span><span className="font-bold">{patient.sus}</span></div>
-              <div className="flex flex-col"><span className="text-muted-foreground font-semibold uppercase text-[10px]">Paciente:</span><span className="font-bold uppercase">{patient.paciente}</span></div>
-              <div className="flex flex-col"><span className="text-muted-foreground font-semibold uppercase text-[10px]">CPF:</span><span className="font-bold">{patient.cpf}</span></div>
-              <div className="flex flex-col"><span className="text-muted-foreground font-semibold uppercase text-[10px]">Nascimento:</span><span className="font-bold">{patient.dataNascimento}</span></div>
-              <div className="flex flex-col"><span className="text-muted-foreground font-semibold uppercase text-[10px]">Idade:</span><span className="font-bold uppercase">{patient.idade?.toString().toUpperCase().includes("ANO") ? patient.idade : patient.idade + " ANOS"}</span></div>
-              <div className="flex flex-col"><span className="text-muted-foreground font-semibold uppercase text-[10px]">Cidade de Origem:</span><span className="font-bold uppercase">{patient.cidadeOrigem}</span></div>
+            <h3 className="text-base font-semibold text-foreground">Dados do Paciente</h3>
+            <div className="grid grid-cols-2 gap-3 text-sm [&>div]:min-w-0 [&>div]:break-words">
+              <div className="flex flex-col"><span className="text-muted-foreground font-semibold text-xs">Prontuário:</span><span className="font-medium">{patient.prontuario}</span></div>
+              <div className="flex flex-col"><span className="text-muted-foreground font-semibold text-xs">Cartão SUS:</span><span className="font-medium">{patient.sus}</span></div>
+              <div className="flex flex-col"><span className="text-muted-foreground font-semibold text-xs">Paciente:</span><span className="font-medium">{patient.paciente}</span></div>
+              <div className="flex flex-col"><span className="text-muted-foreground font-semibold text-xs">CPF:</span><span className="font-medium">{patient.cpf}</span></div>
+              <div className="flex flex-col"><span className="text-muted-foreground font-semibold text-xs">Nascimento:</span><span className="font-medium">{patient.dataNascimento}</span></div>
+              <div className="flex flex-col"><span className="text-muted-foreground font-semibold text-xs">Idade:</span><span className="font-medium">{patient.idade?.toString().toUpperCase().includes("ANO") ? patient.idade : patient.idade + " ANOS"}</span></div>
+              <div className="flex flex-col"><span className="text-muted-foreground font-semibold text-xs">Cidade de Origem:</span><span className="font-medium">{patient.cidadeOrigem}</span></div>
             </div>
           </section>
 
-          {/* Dados Complementares */}
+          {/* Dados da Internação */}
           <section className="space-y-4">
-            <div className="bg-orange-100 text-orange-800 px-4 py-2 rounded-lg font-bold text-sm uppercase">Dados Complementares (preencher antes de imprimir)</div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5"><Label className="text-xs font-bold uppercase">Nome da Mãe</Label><Input placeholder="Nome completo da mãe" value={formData.mae} onChange={(e) => handleInputChange("mae", e.target.value)} /></div>
-              <div className="space-y-1.5"><Label className="text-xs font-bold uppercase">Nome do Pai</Label><Input placeholder="Nome completo do pai" value={formData.pai} onChange={(e) => handleInputChange("pai", e.target.value)} /></div>
+            <h3 className="text-base font-semibold text-foreground">Dados da Internação</h3>
+            <div className="grid grid-cols-1 gap-y-2 text-sm">
+              <div className="flex justify-between gap-3 text-right border-b border-border pb-1"><span className="text-muted-foreground font-semibold text-xs">Data:</span><span className="font-medium">{patient.data}</span></div>
+              <div className="flex justify-between gap-3 text-right border-b border-border pb-1"><span className="text-muted-foreground font-semibold text-xs">Horário:</span><span className="font-medium">{patient.horario}</span></div>
+              <div className="flex justify-between gap-3 text-right border-b border-border pb-1"><span className="text-muted-foreground font-semibold text-xs">Leito:</span><span className="font-medium">{patient.leito}</span></div>
+              <div className="flex justify-between gap-3 text-right border-b border-border pb-1"><span className="text-muted-foreground font-semibold text-xs">Destino/Setor:</span><span className="font-medium">{patient.destino}</span></div>
+              <div className="flex justify-between gap-3 text-right border-b border-border pb-1"><span className="text-muted-foreground font-semibold text-xs">Procedência:</span><span className="font-medium">{patient.procedencia}</span></div>
+              <div className="flex justify-between gap-3 text-right border-b border-border pb-1"><span className="text-muted-foreground font-semibold text-xs">Médico:</span><span className="font-medium">{patient.medico}</span></div>
+              <div className="flex justify-between gap-3 text-right border-b border-border pb-1"><span className="text-muted-foreground font-semibold text-xs">Procedimento:</span><span className="font-medium">{patient.procedimento}</span></div>
+              <div className="flex justify-between gap-3 text-right border-b border-border pb-1"><span className="text-muted-foreground font-semibold text-xs">Recepcionista:</span><span className="font-medium">{patient.recepcionista}</span></div>
             </div>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          </section>
+          </aside>
+          <div className="col-span-12 lg:col-span-8 min-w-0 space-y-4">
+          {/* Dados Complementares */}
+          <Secao icon={ICONES.formulario} titulo="Dados Complementares" detalhe="Preencher antes de imprimir">
+            <div className="space-y-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5"><Label className="text-xs font-medium">Nome da Mãe</Label><Input placeholder="Nome completo da mãe" value={formData.mae} onChange={(e) => handleInputChange("mae", e.target.value)} /></div>
+              <div className="space-y-1.5"><Label className="text-xs font-medium">Nome do Pai</Label><Input placeholder="Nome completo do pai" value={formData.pai} onChange={(e) => handleInputChange("pai", e.target.value)} /></div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
               <div className="space-y-1.5">
-                <Label className="text-xs font-bold uppercase">Estado Civil</Label>
+                <Label className="text-xs font-medium">Estado Civil</Label>
                 <Select value={formData.estadoCivil} onValueChange={(v) => handleInputChange("estadoCivil", v)}>
                   <SelectTrigger><SelectValue placeholder="Selecione" /></SelectTrigger>
                   <SelectContent>{ESTADOS_CIVIS.map(e => <SelectItem key={e} value={e}>{e}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5"><Label className="text-xs font-bold uppercase">RG</Label><Input placeholder="000000000" value={formData.rg} onChange={(e) => handleInputChange("rg", e.target.value)} /></div>
+              <div className="space-y-1.5"><Label className="text-xs font-medium">RG</Label><Input placeholder="000000000" value={formData.rg} onChange={(e) => handleInputChange("rg", e.target.value)} /></div>
               <div className="space-y-1.5">
-                <Label className="text-xs font-bold uppercase">Sexo</Label>
+                <Label className="text-xs font-medium">Sexo</Label>
                 <Select value={formData.sexo} onValueChange={(v) => handleInputChange("sexo", v)}>
                   <SelectTrigger><SelectValue placeholder="Selecione" /></SelectTrigger>
                   <SelectContent>{SEXOS.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5"><Label className="text-xs font-bold uppercase">Telefone</Label><Input placeholder="(00) 00000-0000" value={formData.telefone} onChange={(e) => handleInputChange("telefone", e.target.value)} /></div>
+              <div className="space-y-1.5"><Label className="text-xs font-medium">Telefone</Label><Input placeholder="(00) 00000-0000" value={formData.telefone} onChange={(e) => handleInputChange("telefone", e.target.value)} /></div>
             </div>
-                <div className="space-y-1.5"><Label className="text-xs font-bold uppercase">Município de Nascimento</Label><Input placeholder="EX: CAXIAS-MA" value={formData.municipioNascimento} onChange={(e) => handleInputChange("municipioNascimento", e.target.value)} onBlur={(e) => lookupCentralCEP(e.target.value)} /></div>
-              <div className="space-y-1.5"><Label className="text-xs font-bold uppercase">Endereço</Label><Input placeholder="Rua, número, complemento" value={formData.endereco} onChange={(e) => handleInputChange("endereco", e.target.value)} /></div>
+                <div className="space-y-1.5"><Label className="text-xs font-medium">Município de Nascimento</Label><Input placeholder="EX: CAXIAS-MA" value={formData.municipioNascimento} onChange={(e) => handleInputChange("municipioNascimento", e.target.value)} onBlur={(e) => lookupCentralCEP(e.target.value)} /></div>
+              <div className="space-y-1.5"><Label className="text-xs font-medium">Endereço</Label><Input placeholder="Rua, número, complemento" value={formData.endereco} onChange={(e) => handleInputChange("endereco", e.target.value)} /></div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1.5"><Label className="text-xs font-bold uppercase">Bairro</Label><Input placeholder="Nome do bairro" value={formData.bairro} onChange={(e) => handleInputChange("bairro", e.target.value)} /></div>
-              <div className="space-y-1.5"><Label className="text-xs font-bold uppercase">CEP</Label><Input placeholder="00000-000" value={formData.cep} onChange={(e) => handleInputChange("cep", e.target.value)} /></div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5"><Label className="text-xs font-medium">Bairro</Label><Input placeholder="Nome do bairro" value={formData.bairro} onChange={(e) => handleInputChange("bairro", e.target.value)} /></div>
+              <div className="space-y-1.5"><Label className="text-xs font-medium">CEP</Label><Input placeholder="00000-000" value={formData.cep} onChange={(e) => handleInputChange("cep", e.target.value)} /></div>
             </div>
-          </section>
+          </div>
+          </Secao>
 
           {/* Termo de Responsabilidade */}
-          <section className="space-y-4">
-            <div className="bg-red-100 text-red-800 px-4 py-2 rounded-lg font-bold text-sm uppercase flex justify-between items-center">
-              Termo de Responsabilidade
-              <Button size="sm" variant="outline" onClick={copiarPacienteParaResponsavel} className="h-6 text-[10px] bg-white hover:bg-white/90"><UserCircle className="h-3 w-3 mr-1" /> PACIENTE</Button>
-            </div>
-            <div className="space-y-1.5"><Label className="text-xs font-bold uppercase">Nome do Responsável</Label><Input placeholder="Nome completo do responsável legal" value={formData.responsavelNome} onChange={(e) => handleInputChange("responsavelNome", e.target.value)} /></div>
+          <Secao icon={ICONES.documento} titulo="Termo de Responsabilidade"  acao={<Button size="sm" variant="outline" onClick={copiarPacienteParaResponsavel} className="h-8 text-xs bg-card"><UserCircle className="h-3 w-3 mr-1" /> PACIENTE</Button>}>
+            <div className="space-y-4">
+                        <div className="space-y-1.5"><Label className="text-xs font-medium">Nome do Responsável</Label><Input placeholder="Nome completo do responsável legal" value={formData.responsavelNome} onChange={(e) => handleInputChange("responsavelNome", e.target.value)} /></div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="space-y-1.5"><Label className="text-xs font-bold uppercase">CPF</Label><Input placeholder="000.000.000-00" value={formData.responsavelCpf} onChange={(e) => handleInputChange("responsavelCpf", e.target.value)} /></div>
+              <div className="space-y-1.5"><Label className="text-xs font-medium">CPF</Label><Input placeholder="000.000.000-00" value={formData.responsavelCpf} onChange={(e) => handleInputChange("responsavelCpf", e.target.value)} /></div>
               <div className="space-y-1.5">
-                <Label className="text-xs font-bold uppercase">Estado Civil</Label>
+                <Label className="text-xs font-medium">Estado Civil</Label>
                 <Select value={formData.responsavelEstadoCivil} onValueChange={(v) => handleInputChange("responsavelEstadoCivil", v)}>
                   <SelectTrigger><SelectValue placeholder="Selecione" /></SelectTrigger>
                   <SelectContent>{ESTADOS_CIVIS.map(e => <SelectItem key={e} value={e}>{e}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5"><Label className="text-xs font-bold uppercase">Telefone</Label><Input placeholder="(00) 00000-0000" value={formData.responsavelTelefone} onChange={(e) => handleInputChange("responsavelTelefone", e.target.value)} /></div>
+              <div className="space-y-1.5"><Label className="text-xs font-medium">Telefone</Label><Input placeholder="(00) 00000-0000" value={formData.responsavelTelefone} onChange={(e) => handleInputChange("responsavelTelefone", e.target.value)} /></div>
             </div>
-          </section>
+          </div>
+          </Secao>
 
           {/* Dados do Responsável/Acompanhante */}
-          <section className="space-y-4">
-            <div className="bg-blue-100 text-blue-800 px-4 py-2 rounded-lg font-bold text-sm uppercase flex justify-between items-center">
-              Dados do Responsável/Acompanhante
-              <Button size="sm" variant="outline" onClick={copiarResponsavelParaAcompanhante} className="h-6 text-[10px] bg-white hover:bg-white/90"><UserCircle className="h-3 w-3 mr-1" /> ACOMPANHANTE</Button>
-            </div>
-            <div className="space-y-1.5"><Label className="text-xs font-bold uppercase">Nome do Acompanhante</Label><Input placeholder="Nome completo do acompanhante" value={formData.acompanhanteNome} onChange={(e) => handleInputChange("acompanhanteNome", e.target.value)} /></div>
+          <Secao icon={ICONES.paciente} titulo="Dados do Responsável/Acompanhante"  acao={<Button size="sm" variant="outline" onClick={copiarResponsavelParaAcompanhante} className="h-8 text-xs bg-card"><UserCircle className="h-3 w-3 mr-1" /> ACOMPANHANTE</Button>}>
+            <div className="space-y-4">
+                        <div className="space-y-1.5"><Label className="text-xs font-medium">Nome do Acompanhante</Label><Input placeholder="Nome completo do acompanhante" value={formData.acompanhanteNome} onChange={(e) => handleInputChange("acompanhanteNome", e.target.value)} /></div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5"><Label className="text-xs font-bold uppercase">CPF do Acompanhante</Label><Input placeholder="000.000.000-00" value={formData.acompanhanteCpf} onChange={(e) => handleInputChange("acompanhanteCpf", e.target.value)} /></div>
+              <div className="space-y-1.5"><Label className="text-xs font-medium">CPF do Acompanhante</Label><Input placeholder="000.000.000-00" value={formData.acompanhanteCpf} onChange={(e) => handleInputChange("acompanhanteCpf", e.target.value)} /></div>
               <div className="space-y-1.5">
-                <Label className="text-xs font-bold uppercase">Grau de Parentesco</Label>
+                <Label className="text-xs font-medium">Grau de Parentesco</Label>
                 <Select value={formData.acompanhanteParentesco} onValueChange={(v) => handleInputChange("acompanhanteParentesco", v)}>
                   <SelectTrigger><SelectValue placeholder="Selecione" /></SelectTrigger>
                   <SelectContent>{PARENTESCOS.map(p => <SelectItem key={p} value={p}>{p}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </div>
-          </section>
+          </div>
+          </Secao>
 
           {/* Recepcionista */}
-          <section className="space-y-4">
-            <div className="bg-purple-100 text-purple-800 px-4 py-2 rounded-lg font-bold text-sm uppercase">Recepcionista Responsável pelo Atendimento</div>
-            <div className="space-y-1.5">
-              <Label className="text-xs font-bold uppercase">Selecione a Recepcionista *</Label>
+          <Secao icon={ICONES.recepcionista} titulo="Recepcionista Responsável pelo Atendimento" >
+            <div className="space-y-4">
+                        <div className="space-y-1.5">
+              <Label className="text-xs font-medium">Selecione a Recepcionista *</Label>
               <Select value={selectedReceptionist} onValueChange={setSelectedReceptionist}>
                 <SelectTrigger><SelectValue placeholder="Selecione a recepcionista que preencheu esta ficha" /></SelectTrigger>
                 <SelectContent>{receptionists.filter(r => r.id).map(r => <SelectItem key={r.id} value={r.id}>{r.name}</SelectItem>)}</SelectContent>
               </Select>
             </div>
-          </section>
-
-          {/* Dados da Internação */}
-          <section className="space-y-4">
-            <div className="bg-blue-50 text-blue-700 px-4 py-2 rounded-lg font-bold text-sm uppercase">Dados da Internação</div>
-            <div className="grid grid-cols-2 gap-x-8 gap-y-3 text-sm px-2">
-              <div className="flex justify-between border-b border-blue-100 pb-1"><span className="text-muted-foreground font-semibold uppercase text-[10px]">Data:</span><span className="font-bold">{patient.data}</span></div>
-              <div className="flex justify-between border-b border-blue-100 pb-1"><span className="text-muted-foreground font-semibold uppercase text-[10px]">Horário:</span><span className="font-bold">{patient.horario}</span></div>
-              <div className="flex justify-between border-b border-blue-100 pb-1"><span className="text-muted-foreground font-semibold uppercase text-[10px]">Leito:</span><span className="font-bold uppercase">{patient.leito}</span></div>
-              <div className="flex justify-between border-b border-blue-100 pb-1"><span className="text-muted-foreground font-semibold uppercase text-[10px]">Destino/Setor:</span><span className="font-bold uppercase">{patient.destino}</span></div>
-              <div className="flex justify-between border-b border-blue-100 pb-1"><span className="text-muted-foreground font-semibold uppercase text-[10px]">Procedência:</span><span className="font-bold uppercase">{patient.procedencia}</span></div>
-              <div className="flex justify-between border-b border-blue-100 pb-1"><span className="text-muted-foreground font-semibold uppercase text-[10px]">Médico:</span><span className="font-bold uppercase">{patient.medico}</span></div>
-              <div className="flex justify-between border-b border-blue-100 pb-1"><span className="text-muted-foreground font-semibold uppercase text-[10px]">Procedimento:</span><span className="font-bold uppercase">{patient.procedimento}</span></div>
-              <div className="flex justify-between border-b border-blue-100 pb-1"><span className="text-muted-foreground font-semibold uppercase text-[10px]">Recepcionista:</span><span className="font-bold uppercase">{patient.recepcionista}</span></div>
-            </div>
-          </section>
+          </div>
+          </Secao>
+          </div>
         </div>
 
-<div className="px-6 py-4 bg-muted/30 border-t flex justify-end gap-3 sticky bottom-0 z-10">
+<div className="px-6 py-4 bg-muted/50 border-t flex flex-wrap justify-end gap-3 sticky bottom-0 z-10">
             <Button variant="outline" onClick={() => setOpen(false)}>Fechar</Button>
-            <Button variant="outline" onClick={saveFichaData} disabled={saving}>
+            <Button variant="outline" onClick={() => saveFichaData()} disabled={saving}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
               Salvar Dados
             </Button>
-            <Button onClick={async () => { await saveFichaData(); generatePDF(); }} className="bg-primary hover:bg-primary/90 text-white gap-2" disabled={saving}>
+            <Button onClick={async () => {
+              const salvou = await saveFichaData()
+              if (!salvou && !(await confirmar({ titulo: "Imprimir sem salvar?", mensagem: "A ficha não foi salva. O impresso pode não corresponder ao que está no sistema.", confirmarTexto: "Imprimir mesmo assim" }))) return
+              generatePDF()
+            }} className="gap-2" disabled={saving}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
               Imprimir Ficha
             </Button>

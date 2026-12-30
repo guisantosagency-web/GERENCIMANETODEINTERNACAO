@@ -1,11 +1,11 @@
 "use client"
 
-import { useState, useMemo, useEffect, useCallback } from "react"
+import { useState, useMemo, useEffect, useCallback, useRef } from "react"
 import { createBrowserClient } from "@supabase/ssr"
 import {
-  Search, User, Phone, MapPin, FileText, Activity, Stethoscope, Syringe, FlaskConical,
-  ChevronRight, ChevronLeft, X, Loader2, Heart, UserCircle2, ArrowLeft, History, Mail, IdCard,
-  Clock, Copy, Users, CalendarClock, Pencil, Save
+  Search, User, Phone, MapPin, FileText,
+  X, Heart, ArrowLeft, History, Mail, IdCard,
+  Clock, Copy, CalendarClock, Pencil, Save, ArrowRight
 } from "lucide-react"
 import { format, parseISO, isValid, intervalToDuration, formatDistanceToNow } from "date-fns"
 import { ptBR } from "date-fns/locale"
@@ -13,6 +13,10 @@ import { type MasterPatient } from "@/lib/patient-search"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { avisar } from "@/lib/feedback"
 import { cn } from "@/lib/utils"
+import { FOCO } from "@/components/central-dashboards/ui"
+import { CabecalhoPagina, Grade, Bloco, PainelLateral, ICONES } from "@/components/pagina"
+import { Listagem, SeloStatus, BotaoOcupado, useDestaque, type TomStatus } from "@/components/listagem"
+import { Skeleton } from "@/components/ui/skeleton"
 
 type Tipo = "internacao" | "exame" | "triagem" | "consulta"
 
@@ -28,31 +32,32 @@ interface Evento {
   extras: string[]
 }
 
-const TIPOS: Record<Tipo, { r: string; plural: string; icon: any; tile: string; ponto: string; pill: string }> = {
-  internacao: { r: "Internação", plural: "Internações", icon: Stethoscope, tile: "from-indigo-500 to-indigo-600", ponto: "bg-indigo-500", pill: "bg-indigo-50 text-indigo-700 border-indigo-200" },
-  exame: { r: "Exame", plural: "Exames", icon: FlaskConical, tile: "from-amber-500 to-orange-500", ponto: "bg-amber-500", pill: "bg-amber-50 text-amber-700 border-amber-200" },
-  triagem: { r: "Triagem", plural: "Triagens", icon: Syringe, tile: "from-purple-500 to-fuchsia-600", ponto: "bg-purple-500", pill: "bg-purple-50 text-purple-700 border-purple-200" },
-  consulta: { r: "Consulta", plural: "Consultas", icon: Activity, tile: "from-emerald-500 to-teal-600", ponto: "bg-emerald-500", pill: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+const TIPOS: Record<Tipo, { r: string; plural: string; icon: any; ponto: string; pill: string }> = {
+  internacao: { r: "Internação", plural: "Internações", icon: ICONES.internacoes, ponto: "bg-muted-foreground", pill: "bg-muted text-foreground border-border" },
+  exame: { r: "Exame", plural: "Exames", icon: ICONES.exames, ponto: "bg-muted-foreground", pill: "bg-muted text-foreground border-border" },
+  triagem: { r: "Triagem", plural: "Triagens", icon: ICONES.triagem, ponto: "bg-muted-foreground", pill: "bg-muted text-foreground border-border" },
+  consulta: { r: "Consulta", plural: "Consultas", icon: ICONES.consulta, ponto: "bg-muted-foreground", pill: "bg-muted text-foreground border-border" },
 }
 
 const ORIGENS: Record<string, { r: string; pill: string }> = {
-  internacao: { r: "Internação", pill: "bg-indigo-50 text-indigo-700 border-indigo-200" },
+  internacao: { r: "Internação", pill: "bg-muted text-foreground border-border" },
   exames: { r: "Exames", pill: "bg-amber-50 text-amber-700 border-amber-200" },
-  triagem: { r: "Triagem", pill: "bg-purple-50 text-purple-700 border-purple-200" },
+  triagem: { r: "Triagem", pill: "bg-muted text-foreground border-border" },
   consulta: { r: "Consulta", pill: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-  reception_arrival: { r: "Recepção", pill: "bg-teal-50 text-teal-700 border-teal-200" },
-  sisreg_direct: { r: "SISREG", pill: "bg-sky-50 text-sky-700 border-sky-200" },
-  manual: { r: "Manual", pill: "bg-slate-100 text-slate-600 border-slate-200" },
+  reception_arrival: { r: "Recepção", pill: "bg-muted text-foreground border-border" },
+  sisreg_direct: { r: "SISREG", pill: "bg-muted text-foreground border-border" },
+  manual: { r: "Manual", pill: "bg-muted text-muted-foreground border-border" },
 }
 const origemDe = (k?: string | null) => ORIGENS[k || ""] || ORIGENS.manual
+const TOM_ORIGEM: Record<string, TomStatus> = { exames: "atencao", consulta: "sucesso" }
 
 const STATUS_EXAME: Record<string, { r: string; cor: string }> = {
-  agendado: { r: "Agendado", cor: "bg-blue-50 text-blue-700 border-blue-200" },
+  agendado: { r: "Agendado", cor: "bg-muted text-foreground border-border" },
   presente: { r: "Presente", cor: "bg-orange-50 text-orange-700 border-orange-200" },
-  realizando: { r: "Realizando", cor: "bg-sky-50 text-sky-700 border-sky-200" },
+  realizando: { r: "Realizando", cor: "bg-muted text-foreground border-border" },
   finalizado: { r: "Finalizado", cor: "bg-emerald-50 text-emerald-700 border-emerald-200" },
   falta: { r: "Falta", cor: "bg-rose-50 text-rose-700 border-rose-200" },
-  cancelado: { r: "Cancelado", cor: "bg-slate-100 text-slate-500 border-slate-200" },
+  cancelado: { r: "Cancelado", cor: "bg-muted text-muted-foreground border-border" },
 }
 
 function paraISO(v?: string | null): string {
@@ -103,6 +108,26 @@ export default function PacientesPage() {
   const [editando, setEditando] = useState(false)
   const [form, setForm] = useState<Record<string, string>>({})
   const [salvando, setSalvando] = useState(false)
+  const [erroNome, setErroNome] = useState(false)
+
+  // Busca vinda da barra do topo
+  useEffect(() => {
+    const aplicar = () => {
+      const q = sessionStorage.getItem("hto_busca_global")
+      if (!q) return
+      sessionStorage.removeItem("hto_busca_global")
+      setSearchTerm(q)
+    }
+    aplicar()
+    window.addEventListener("busca-global", aplicar)
+    return () => window.removeEventListener("busca-global", aplicar)
+  }, [])
+  const [erroLista, setErroLista] = useState(false)
+  const [recarga, setRecarga] = useState(0)
+  const [erroHistorico, setErroHistorico] = useState(false)
+  const pedidoHistorico = useRef(0)
+  const [destaque, destacar] = useDestaque()
+  const alterado = useRef<string | null>(null) // destacado ao voltar para a lista
 
   const supabase = useMemo(() => createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!), [])
 
@@ -125,20 +150,21 @@ export default function PacientesPage() {
       const chaves = Object.keys(ORIGENS).filter(k => k !== "manual")
       const base = () => comBusca(supabase.from("master_patients").select("id", { count: "exact", head: true }), termo)
       const [todas, ...resto] = await Promise.all([base(), ...chaves.map(k => base().eq("origem_cadastro", k))])
-      if (!vivo) return
+      if (!vivo || [todas, ...resto].some(x => x.error)) return
       const m: Record<string, number> = { todas: todas.count ?? 0 }
       chaves.forEach((k, i) => { m[k] = resto[i].count ?? 0 })
       m.manual = Math.max(0, m.todas - chaves.reduce((s, k) => s + m[k], 0))
       setPorOrigem(m)
     })()
     return () => { vivo = false }
-  }, [termo, supabase, comBusca])
+  }, [termo, supabase, comBusca, recarga])
 
   // Só a página atual vem do banco
   useEffect(() => {
     let vivo = true
     ;(async () => {
       setCarregando(true)
+      setErroLista(false)
       try {
         let q = supabase.from("master_patients").select("*", { count: "exact" })
         q = comBusca(q, termo)
@@ -154,14 +180,17 @@ export default function PacientesPage() {
         setTotal(count ?? 0)
       } catch (e) {
         console.error(e)
+        if (vivo) setErroLista(true)
       } finally {
         if (vivo) setCarregando(false)
       }
     })()
     return () => { vivo = false }
-  }, [termo, origem, ordem, pagina, supabase, comBusca])
+  }, [termo, origem, ordem, pagina, supabase, comBusca, recarga])
 
   const abrir = async (patient: MasterPatient) => {
+    const pedido = ++pedidoHistorico.current
+    setErroHistorico(false)
     setSelected(patient)
     setLoadingHistory(true)
     setEventos(null)
@@ -184,6 +213,10 @@ export default function PacientesPage() {
         cpf ? supabase.from("consultations").select("*").eq("cpf", cpf).order("created_at", { ascending: false }) : porNome(supabase.from("consultations").select("*"), "patient_name"),
       ])
 
+      if (pedido !== pedidoHistorico.current) return
+      const falha = [internacoes, exames, triagens, consultas].find(r => r.error)
+      if (falha) throw falha.error
+
       const lista: Evento[] = []
       ;(internacoes.data || []).forEach((p: any, i: number) => lista.push({
         id: `i${p.id ?? i}`, tipo: "internacao", iso: paraISO(p.data) || paraISO(p.created_at), hora: p.horario || "",
@@ -191,7 +224,7 @@ export default function PacientesPage() {
         extras: [p.leito && `Leito ${p.leito}`, p.destino && `Destino ${p.destino}`, p.prontuario && `Prontuário ${p.prontuario}`, `Recepcionista: ${p.recepcionista || "Sistema"}`].filter(Boolean) as string[],
       }))
       ;(exames.data || []).forEach((e: any, i: number) => {
-        const st = STATUS_EXAME[e.status] || { r: e.status || "—", cor: "bg-slate-100 text-slate-600 border-slate-200" }
+        const st = STATUS_EXAME[e.status] || { r: e.status || "—", cor: "bg-muted text-muted-foreground border-border" }
         lista.push({
           id: `e${e.id ?? i}`, tipo: "exame", iso: paraISO(e.exam_date), hora: String(e.exam_time || "").slice(0, 5),
           titulo: e.procedure_name || "Exame", detalhe: e.exam_type && e.exam_type !== "SISREG" ? e.exam_type : undefined,
@@ -202,7 +235,7 @@ export default function PacientesPage() {
       ;(triagens.data || []).forEach((t: any, i: number) => lista.push({
         id: `t${t.id ?? i}`, tipo: "triagem", iso: paraISO(t.data_triage) || paraISO(t.created_at), hora: "",
         titulo: t.nir_data?.procedimento || "Cirurgia geral",
-        status: t.is_launched ? "Lançado" : "Em triagem", statusCor: t.is_launched ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-purple-50 text-purple-700 border-purple-200",
+        status: t.is_launched ? "Lançado" : "Em triagem", statusCor: t.is_launched ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-muted text-foreground border-border",
         extras: [t.nir_data?.cirurgiao && `Cirurgião: ${t.nir_data.cirurgiao}`, t.nir_data?.procedencia && `Origem: ${t.nir_data.procedencia}`].filter(Boolean) as string[],
       }))
       ;(consultas.data || []).forEach((c: any, i: number) => lista.push({
@@ -214,8 +247,13 @@ export default function PacientesPage() {
 
       lista.sort((a, b) => (b.iso + b.hora).localeCompare(a.iso + a.hora))
       setEventos(lista)
+    } catch (e) {
+      console.error(e)
+      if (pedido !== pedidoHistorico.current) return
+      setErroHistorico(true)
+      avisar("Não foi possível carregar o histórico do paciente.", "erro")
     } finally {
-      setLoadingHistory(false)
+      if (pedido === pedidoHistorico.current) setLoadingHistory(false)
     }
   }
 
@@ -242,13 +280,14 @@ export default function PacientesPage() {
     f.data_nascimento = paraISO(f.data_nascimento)
     Object.keys(MASCARAS).forEach(k => { f[k] = MASCARAS[k](f[k] || "") })
     setForm(f)
+    setErroNome(false)
     setEditando(true)
   }
 
   const salvarEdicao = async () => {
-    if (!selected) return
+    if (!selected || salvando) return
     const nome = (form.full_name || "").trim().toUpperCase()
-    if (!nome) { avisar("Informe o nome do paciente."); return }
+    if (!nome) { setErroNome(true); avisar("Informe o nome do paciente.", "aviso"); return }
     setSalvando(true)
     try {
       const v = (k: string) => (form[k] || "").trim() || null
@@ -269,16 +308,20 @@ export default function PacientesPage() {
         const { error: e2 } = await supabase.from("exam_appointments")
           .update({ patient_name: nome, cpf: dados.cpf, sus: dados.sus, municipio: dados.municipio, estado: dados.estado })
           .or(chaves.join(","))
-        if (e2) console.error("Erro ao sincronizar exames:", e2)
+        if (e2) {
+          console.error("Erro ao sincronizar exames:", e2)
+          avisar("Cadastro salvo, mas os agendamentos de exame não foram atualizados.", "aviso")
+        }
       }
 
       const novo = { ...selected, ...dados } as MasterPatient
       setSelected(novo)
       setLinhas(l => l.map(x => (x.id === novo.id ? novo : x)))
       setEditando(false)
-      avisar("Dados do paciente atualizados.")
+      alterado.current = String(novo.id)
+      avisar("Dados do paciente atualizados.", "sucesso")
     } catch (e: any) {
-      avisar(`Erro ao salvar: ${e.message}`)
+      avisar(`Erro ao salvar: ${e.message}`, "erro")
     } finally {
       setSalvando(false)
     }
@@ -286,10 +329,9 @@ export default function PacientesPage() {
 
   const copiar = async (rotulo: string, v?: string | null) => {
     if (!v) return
-    try { await navigator.clipboard.writeText(v); avisar(`${rotulo} copiado.`) } catch { avisar("Não foi possível copiar.") }
+    try { await navigator.clipboard.writeText(v); avisar(`${rotulo} copiado.`, "sucesso") } catch { avisar("Não foi possível copiar.", "erro") }
   }
 
-  const totalPaginas = Math.max(1, Math.ceil(total / POR_PAGINA))
   const filtrosOrigem = [["todas", "Todas"], ...Object.entries(ORIGENS).map(([k, v]) => [k, v.r])] as [string, string][]
 
   /* ───────────────────────── DOSSIÊ ───────────────────────── */
@@ -298,112 +340,124 @@ export default function PacientesPage() {
     const p: any = selected
     const ultimaPassagem = (eventos || []).find(e => e.iso && e.iso <= format(new Date(), "yyyy-MM-dd"))
     return (
-      <div className="space-y-5 pb-16 animate-in fade-in slide-in-from-right-4 duration-500">
-        <button onClick={() => { setSelected(null); setEventos(null) }} className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-white border border-slate-300 text-sm font-bold text-slate-700 hover:bg-slate-50 shadow-sm">
-          <ArrowLeft className="h-4 w-4" /> Voltar para a lista
-        </button>
+      <div className="space-y-4 pb-16">
+        <CabecalhoPagina icon={ICONES.formulario} titulo="Dossiê do paciente" descricao={selected.full_name}
+          acoes={<>
+            <button type="button" onClick={() => {
+              pedidoHistorico.current++
+              setSelected(null); setEventos(null); setLoadingHistory(false)
+              if (alterado.current) destacar(alterado.current)
+              alterado.current = null
+            }} className={cn("inline-flex items-center gap-2 h-9 px-4 rounded-lg bg-card border border-input text-sm font-medium hover:bg-muted", FOCO)}>
+              <ArrowLeft aria-hidden className="h-4 w-4" /> Voltar para a lista
+            </button>
+            <button type="button" onClick={iniciarEdicao} className={cn("h-9 rounded-lg px-4 text-sm font-medium inline-flex items-center gap-2 bg-primary text-primary-foreground hover:bg-primary/90", FOCO)}>
+              <Pencil aria-hidden className="h-4 w-4" /> Editar dados
+            </button>
+          </>} />
 
-        {/* Hero */}
-        <section className="rounded-3xl overflow-hidden shadow-lg shadow-indigo-500/10 border border-indigo-900/10">
-          <div className="relative bg-gradient-to-br from-indigo-700 via-indigo-600 to-violet-600 text-white p-6 lg:p-8">
-            <div className="absolute -right-16 -top-16 h-64 w-64 rounded-full bg-white/10 blur-3xl pointer-events-none" />
-            <div className="absolute -left-10 -bottom-20 h-56 w-56 rounded-full bg-fuchsia-400/20 blur-3xl pointer-events-none" />
-            <div className="relative flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-              <div className="min-w-0">
-                <p className="text-xs font-bold uppercase tracking-[0.2em] text-indigo-200">Dossiê do paciente</p>
-                <h2 className="mt-1 text-3xl lg:text-4xl font-bold uppercase leading-tight">{selected.full_name}</h2>
-                <div className="mt-3 flex flex-wrap gap-2 text-xs font-semibold">
-                  {idade && <span className="px-3 py-1 rounded-full bg-white/15 border border-white/20">{idade}</span>}
-                  {selected.sexo && <span className="px-3 py-1 rounded-full bg-white/15 border border-white/20">{selected.sexo}</span>}
-                  {selected.tipagem_sanguinea && <span className="px-3 py-1 rounded-full bg-rose-500 border border-rose-300/50 inline-flex items-center gap-1"><Heart className="h-3 w-3" />{selected.tipagem_sanguinea}</span>}
-                  <span className="px-3 py-1 rounded-full bg-white/15 border border-white/20">Cadastro: {origemDe(selected.origem_cadastro).r}</span>
-                  {selected.primeira_visita_em && <span className="px-3 py-1 rounded-full bg-white/15 border border-white/20">Desde {bonito(paraISO(selected.primeira_visita_em))}</span>}
-                </div>
-              </div>
-              <div className="flex gap-3 shrink-0 items-stretch">
-                <button onClick={iniciarEdicao} className="rounded-2xl bg-white text-indigo-700 hover:bg-indigo-50 px-5 font-bold text-sm inline-flex items-center gap-2 shadow-sm">
-                  <Pencil className="h-4 w-4" /> Editar dados
-                </button>
-                <div className="rounded-2xl bg-white/15 border border-white/20 backdrop-blur px-6 py-3 text-center min-w-[120px]">
-                  <p className="text-3xl font-bold tabular-nums leading-none">{loadingHistory ? "…" : eventos?.length ?? 0}</p>
-                  <p className="text-[11px] font-semibold text-indigo-100 mt-1">atendimentos</p>
-                </div>
-                <div className="rounded-2xl bg-white/15 border border-white/20 backdrop-blur px-6 py-3 text-center min-w-[140px]">
-                  <p className="text-lg font-bold leading-none pt-1.5">{loadingHistory ? "…" : ultimaPassagem ? bonito(ultimaPassagem.iso) : "—"}</p>
-                  <p className="text-[11px] font-semibold text-indigo-100 mt-2">última passagem</p>
-                </div>
-              </div>
+        <Grade>
+        <Bloco largura={4} className="md:col-span-12 xl:col-span-4 xl:order-2">
+          <PainelLateral className="border-0 xl:static xl:max-h-none" icon={ICONES.paciente} titulo={selected.full_name} detalhe={`Cadastro: ${origemDe(selected.origem_cadastro).r}${selected.primeira_visita_em ? ` · desde ${bonito(paraISO(selected.primeira_visita_em))}` : ""}`}>
+            <div className="flex flex-wrap gap-2 text-xs font-medium">
+              {idade && <span className="px-2.5 py-1 rounded-full border">{idade}</span>}
+              {selected.sexo && <span className="px-2.5 py-1 rounded-full border">{selected.sexo}</span>}
+              {selected.tipagem_sanguinea && <span className="px-2.5 py-1 rounded-full border border-destructive text-destructive inline-flex items-center gap-1"><Heart aria-hidden className="h-3 w-3" />Sangue {selected.tipagem_sanguinea}</span>}
             </div>
-          </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-x-4 gap-y-3">
+              <Campo icon={IdCard} rotulo="CPF" valor={selected.cpf ? maskCPF(selected.cpf) : null} onCopiar={() => copiar("CPF", selected.cpf)} />
+              <Campo icon={FileText} rotulo="Cartão SUS" valor={selected.sus ? maskCNS(selected.sus) : null} onCopiar={() => copiar("Cartão SUS", selected.sus)} />
+              <Campo icon={IdCard} rotulo="RG" valor={selected.rg} />
+              <Campo icon={CalendarClock} rotulo="Nascimento" valor={selected.data_nascimento ? bonito(paraISO(selected.data_nascimento)) : null} />
+              <Campo icon={Phone} rotulo="Telefone" valor={[selected.telefone, selected.telefone2].filter(Boolean).map(t => maskTel(t as string)).join(" · ")} onCopiar={() => copiar("Telefone", selected.telefone)} />
+              <Campo icon={Mail} rotulo="E-mail" valor={selected.email} />
+              <Campo icon={MapPin} rotulo="Município" valor={[selected.municipio, selected.estado].filter(Boolean).join(" / ")} />
+              <Campo icon={MapPin} rotulo="Endereço" valor={[selected.endereco, selected.bairro, selected.cep].filter(Boolean).join(", ")} />
+              <Campo icon={User} rotulo="Mãe" valor={selected.nome_mae} />
+              <Campo icon={User} rotulo="Pai" valor={selected.nome_pai} />
+              <Campo icon={FileText} rotulo="Prontuário" valor={p?.prontuario} />
+              <Campo icon={Clock} rotulo="Atualizado" valor={selected.ultima_atualizacao_em ? formatDistanceToNow(parseISO(selected.ultima_atualizacao_em), { locale: ptBR, addSuffix: true }) : null} />
+            </div>
+          </PainelLateral>
+        </Bloco>
 
-          {/* Dados */}
-          <div className="bg-white p-6 lg:p-8 grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-8 gap-y-6">
-            <Campo icon={IdCard} rotulo="CPF" valor={selected.cpf ? maskCPF(selected.cpf) : null} onCopiar={() => copiar("CPF", selected.cpf)} />
-            <Campo icon={FileText} rotulo="Cartão SUS" valor={selected.sus ? maskCNS(selected.sus) : null} onCopiar={() => copiar("Cartão SUS", selected.sus)} />
-            <Campo icon={IdCard} rotulo="RG" valor={selected.rg} />
-            <Campo icon={CalendarClock} rotulo="Nascimento" valor={selected.data_nascimento ? bonito(paraISO(selected.data_nascimento)) : null} />
-            <Campo icon={Phone} rotulo="Telefone" valor={[selected.telefone, selected.telefone2].filter(Boolean).map(t => maskTel(t as string)).join(" · ")} onCopiar={() => copiar("Telefone", selected.telefone)} />
-            <Campo icon={Mail} rotulo="E-mail" valor={selected.email} />
-            <Campo icon={MapPin} rotulo="Município" valor={[selected.municipio, selected.estado].filter(Boolean).join(" / ")} />
-            <Campo icon={MapPin} rotulo="Endereço" valor={[selected.endereco, selected.bairro, selected.cep].filter(Boolean).join(", ")} />
-            <Campo icon={User} rotulo="Mãe" valor={selected.nome_mae} />
-            <Campo icon={User} rotulo="Pai" valor={selected.nome_pai} />
-            <Campo icon={FileText} rotulo="Prontuário" valor={p?.prontuario} />
-            <Campo icon={Clock} rotulo="Atualizado" valor={selected.ultima_atualizacao_em ? formatDistanceToNow(parseISO(selected.ultima_atualizacao_em), { locale: ptBR, addSuffix: true }) : null} />
+        <Bloco largura={8}>
+        {/* Situação: primeiro item em destaque, os demais filtram a linha do tempo */}
+        <section aria-labelledby="titulo-atendimentos" className="rounded-3xl bg-card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 id="titulo-atendimentos" className="text-base font-semibold text-foreground">Atendimentos</h3>
+            <span className="rounded-full bg-muted px-3 py-1.5 text-xs font-medium">Última passagem: <b className="tabular-nums">{loadingHistory ? "…" : ultimaPassagem ? bonito(ultimaPassagem.iso) : "—"}</b></span>
           </div>
-        </section>
-
-        {/* Peças por tipo */}
-        {!loadingHistory && eventos && (
-          <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-[1.5fr_repeat(4,1fr)]">
+            <div className="col-span-2 md:col-span-1 flex items-end justify-between gap-3 rounded-2xl bg-primary p-4 text-primary-foreground">
+              <div>
+                <p className="text-5xl font-semibold tabular-nums leading-none tracking-tight">{loadingHistory ? "…" : eventos?.length ?? "—"}</p>
+                <p className="mt-2 text-sm font-medium">No total</p>
+              </div>
+              <button type="button" onClick={() => setFiltro("todos")} aria-label="Ver todos os atendimentos" aria-pressed={filtro === "todos"} className="h-11 w-11 shrink-0 grid place-items-center rounded-full bg-white text-primary outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-primary">
+                <ArrowRight aria-hidden className="h-5 w-5" />
+              </button>
+            </div>
             {(Object.keys(TIPOS) as Tipo[]).map(t => {
               const T = TIPOS[t]; const Icone = T.icon; const ativo = filtro === t
               return (
-                <button key={t} onClick={() => setFiltro(ativo ? "todos" : t)} aria-pressed={ativo}
-                  className={cn("text-left rounded-3xl p-5 text-white bg-gradient-to-br shadow-md transition-all hover:-translate-y-0.5 hover:shadow-lg", T.tile, contagem[t].n === 0 && "opacity-40 grayscale", ativo && "ring-4 ring-offset-2 ring-slate-800/30")}>
-                  <div className="flex items-center justify-between"><Icone className="h-6 w-6 opacity-90" /><span className="text-3xl font-bold tabular-nums leading-none">{contagem[t].n}</span></div>
-                  <p className="mt-4 font-bold">{T.plural}</p>
-                  <p className="text-xs text-white/80">{contagem[t].ultima ? `última em ${bonito(contagem[t].ultima)}` : "sem registros"}</p>
+                <button key={t} type="button" onClick={() => setFiltro(ativo ? "todos" : t)} aria-pressed={ativo} disabled={loadingHistory || !eventos}
+                  className={cn("min-w-0 text-left rounded-2xl p-3 flex flex-col justify-between gap-3 transition-colors disabled:opacity-60", FOCO, ativo ? "bg-brand-soft text-brand-strong ring-2 ring-primary" : "bg-muted hover:bg-brand-soft")}>
+                  <Icone aria-hidden className="h-9 w-9 rounded-full bg-card p-2 text-primary" />
+                  <span className="block min-w-0">
+                    <span className="block text-3xl font-semibold tabular-nums leading-none">{contagem[t].n}</span>
+                    <span className="mt-2 block text-sm font-medium">{T.plural}</span>
+                    <span className="block text-xs text-muted-foreground">{contagem[t].ultima ? `última em ${bonito(contagem[t].ultima)}` : "sem registros"}</span>
+                  </span>
                 </button>
               )
             })}
           </div>
-        )}
+        </section>
 
         {/* Linha do tempo */}
-        <section className="bg-white rounded-3xl border border-slate-200/70 shadow-sm p-6 lg:p-8 space-y-5">
+        <section className="bg-card rounded-3xl p-4 lg:p-5 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h3 className="text-lg font-bold text-slate-800">Linha do tempo</h3>
-              <p className="text-xs text-slate-400 font-medium">{filtro === "todos" ? "Todos os atendimentos, do mais recente ao mais antigo" : TIPOS[filtro].plural}</p>
+              <h3 className="text-lg font-semibold text-foreground">Linha do tempo</h3>
+              <p className="text-xs text-muted-foreground font-medium">{filtro === "todos" ? "Todos os atendimentos, do mais recente ao mais antigo" : TIPOS[filtro].plural}</p>
             </div>
-            {filtro !== "todos" && <button onClick={() => setFiltro("todos")} className="h-9 px-3.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 self-start"><X className="h-3.5 w-3.5" /> Mostrar todos</button>}
+            {filtro !== "todos" && <button onClick={() => setFiltro("todos")} className="h-9 px-4 rounded-full bg-muted text-xs font-semibold text-foreground hover:bg-muted inline-flex items-center gap-1.5 self-start"><X className="h-3.5 w-3.5" /> Mostrar todos</button>}
           </div>
 
           {loadingHistory ? (
-            <div className="py-20 flex flex-col items-center gap-3"><Loader2 className="h-8 w-8 animate-spin text-indigo-500" /><p className="text-xs font-semibold text-slate-400">Reunindo o histórico...</p></div>
+            <div role="status" className="space-y-3">
+              <span className="sr-only">Reunindo o histórico...</span>
+              {[0, 1, 2].map(i => <Skeleton key={i} className="h-24 w-full rounded-lg" />)}
+            </div>
+          ) : erroHistorico ? (
+            <div role="alert" className="py-12 text-center space-y-3">
+              <p className="text-sm font-semibold">Não foi possível carregar o histórico</p>
+              <p className="text-xs text-muted-foreground">Verifique a conexão e tente novamente.</p>
+              <button type="button" onClick={() => abrir(selected)} className={cn("h-10 px-4 rounded-lg border border-input text-sm font-medium hover:bg-muted", FOCO)}>Tentar de novo</button>
+            </div>
           ) : visiveis.length === 0 ? (
-            <div className="py-16 text-center"><History className="h-10 w-10 text-slate-200 mx-auto mb-3" /><p className="text-sm font-bold text-slate-500">Sem registro histórico</p><p className="text-xs text-slate-400 mt-1">Este paciente ainda não tem atendimentos neste filtro.</p></div>
+            <div className="py-16 text-center"><History className="h-10 w-10 text-muted-foreground mx-auto mb-3" /><p className="text-sm font-semibold text-muted-foreground">Sem registro histórico</p><p className="text-xs text-muted-foreground mt-1">Este paciente ainda não tem atendimentos neste filtro.</p></div>
           ) : (
             <div className="space-y-6">
               {porAno.map(([ano, lista]) => (
                 <div key={ano}>
-                  <p className="text-xs font-bold text-slate-400 tracking-wider mb-3">{ano}</p>
-                  <ol className="relative border-l-2 border-slate-100 ml-2 space-y-3">
+                  <p className="text-xs font-semibold text-muted-foreground mb-3">{ano}</p>
+                  <ol className="relative border-l-2 border-border ml-2 space-y-3">
                     {lista.map(e => {
                       const t = TIPOS[e.tipo]; const Icone = t.icon
                       return (
                         <li key={e.id} className="relative pl-6">
-                          <span className={cn("absolute -left-[7px] top-5 h-3 w-3 rounded-full ring-4 ring-white", t.ponto)} />
-                          <div className="rounded-2xl border border-slate-200 p-4 hover:border-slate-300 hover:shadow-sm transition-all">
+                          <span className={cn("absolute -left-[7px] top-5 h-3 w-3 rounded-full ring-4 ring-card", t.ponto)} />
+                          <div className="rounded-2xl bg-muted p-4">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-bold text-slate-800 tabular-nums">{bonito(e.iso)}</span>
-                              {e.hora && <span className="text-xs font-semibold text-slate-400 tabular-nums">{e.hora}</span>}
-                              <span className={cn("inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-bold", t.pill)}><Icone className="h-3 w-3" />{t.r}</span>
-                              {e.status && <span className={cn("px-2.5 py-0.5 rounded-full border text-[10px] font-bold", e.statusCor)}>{e.status}</span>}
+                              <span className="text-sm font-semibold text-foreground tabular-nums">{bonito(e.iso)}</span>
+                              {e.hora && <span className="text-xs font-semibold text-muted-foreground tabular-nums">{e.hora}</span>}
+                              <span className={cn("inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-xs font-semibold", t.pill)}><Icone className="h-3 w-3" />{t.r}</span>
+                              {e.status && <span className={cn("px-2.5 py-0.5 rounded-full border text-xs font-semibold", e.statusCor)}>{e.status}</span>}
                             </div>
-                            <p className="mt-2 text-[13px] font-bold text-slate-800 uppercase leading-snug">{e.titulo}{e.detalhe && <span className="font-semibold text-slate-500"> · {e.detalhe}</span>}</p>
-                            {e.extras.length > 0 && <p className="mt-1 text-xs text-slate-400 font-medium flex flex-wrap gap-x-3 gap-y-0.5">{e.extras.map(x => <span key={x}>{x}</span>)}</p>}
+                            <p className="mt-2 text-sm font-semibold text-foreground leading-snug">{e.titulo}{e.detalhe && <span className="font-semibold text-muted-foreground"> · {e.detalhe}</span>}</p>
+                            {e.extras.length > 0 && <p className="mt-1 text-xs text-muted-foreground font-medium flex flex-wrap gap-x-3 gap-y-0.5">{e.extras.map(x => <span key={x}>{x}</span>)}</p>}
                           </div>
                         </li>
                       )
@@ -412,25 +466,27 @@ export default function PacientesPage() {
                 </div>
               ))}
               {visiveis.length > 15 && (
-                <button onClick={() => setMostrarTudo(v => !v)} className="w-full h-11 rounded-xl border border-slate-300 text-sm font-bold text-slate-700 hover:bg-slate-50">
+                <button onClick={() => setMostrarTudo(v => !v)} className="w-full h-11 rounded-xl border border-border text-sm font-semibold text-foreground hover:bg-muted">
                   {mostrarTudo ? "Mostrar menos" : `Mostrar todos os ${visiveis.length} atendimentos`}
                 </button>
               )}
             </div>
           )}
         </section>
+        </Bloco>
+        </Grade>
 
-        <Sheet open={editando} onOpenChange={setEditando}>
-          <SheetContent side="right" className="w-[520px] sm:max-w-[560px] p-0 bg-slate-50 flex flex-col overflow-hidden">
+        <Sheet open={editando} onOpenChange={o => { if (!salvando) setEditando(o) }}>
+          <SheetContent side="right" className="w-full sm:max-w-[560px] p-0 bg-muted flex flex-col overflow-hidden">
             <SheetTitle className="sr-only">Editar paciente</SheetTitle>
             <SheetDescription className="sr-only">Altere os dados cadastrais do paciente</SheetDescription>
-            <div className="px-6 py-5 bg-white border-b border-slate-200">
-              <p className="text-lg font-bold text-slate-800">Editar dados do paciente</p>
-              <p className="text-xs text-slate-400 font-medium mt-0.5">A alteração vale para o cadastro e para os agendamentos de exame dele.</p>
+            <div className="px-6 py-5 bg-card border-b border-border">
+              <p className="text-lg font-semibold text-foreground">Editar dados do paciente</p>
+              <p className="text-xs text-muted-foreground font-medium mt-0.5">A alteração vale para o cadastro e para os agendamentos de exame dele.</p>
             </div>
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
               <Grupo titulo="Identificação">
-                <Entrada rotulo="Nome completo" k="full_name" form={form} setForm={setForm} cheio upper />
+                <Entrada rotulo="Nome completo" k="full_name" form={form} setForm={setForm} cheio upper erro={erroNome && !(form.full_name || "").trim() ? "Informe o nome do paciente." : undefined} />
                 <Entrada rotulo="CPF" k="cpf" form={form} setForm={setForm} />
                 <Entrada rotulo="Cartão SUS" k="sus" form={form} setForm={setForm} />
                 <Entrada rotulo="RG" k="rg" form={form} setForm={setForm} />
@@ -455,11 +511,11 @@ export default function PacientesPage() {
                 <Entrada rotulo="Nome do pai" k="nome_pai" form={form} setForm={setForm} cheio upper />
               </Grupo>
             </div>
-            <div className="p-4 bg-white border-t border-slate-200 flex gap-3">
-              <button onClick={() => setEditando(false)} className="h-12 px-6 rounded-xl border border-slate-300 text-sm font-bold text-slate-700 hover:bg-slate-50">Cancelar</button>
-              <button onClick={salvarEdicao} disabled={salvando} className="flex-1 h-12 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2">
-                {salvando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Salvar alterações
-              </button>
+            <div className="p-4 bg-card border-t border-border flex gap-3">
+              <button type="button" onClick={() => setEditando(false)} disabled={salvando} className={cn("h-10 px-4 rounded-lg border border-border text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50", FOCO)}>Cancelar</button>
+              <BotaoOcupado ocupado={salvando} onClick={salvarEdicao} className="flex-1 h-10 rounded-lg">
+                <Save aria-hidden className="h-4 w-4" /> Salvar alterações
+              </BotaoOcupado>
             </div>
           </SheetContent>
         </Sheet>
@@ -468,131 +524,86 @@ export default function PacientesPage() {
   }
 
   /* ───────────────────────── LISTA ───────────────────────── */
+  const limpar = () => { setSearchTerm(""); setTermo(""); setOrigem("todas") }
+  const filtrosAtivos = [termo && `Busca: ${termo}`, origem !== "todas" && `Origem: ${origemDe(origem).r}`].filter(Boolean) as string[]
+  const iconeOrigem: Record<string, any> = { todas: ICONES.pacientes, internacao: ICONES.internacoes, exames: ICONES.exames, triagem: ICONES.triagem, consulta: ICONES.consulta, reception_arrival: ICONES.chegada, sisreg_direct: ICONES.importar, manual: ICONES.editar }
   return (
-    <div className="space-y-5 pb-16 animate-in fade-in duration-500">
-      {/* Cabeçalho */}
-      <div className="rounded-3xl overflow-hidden shadow-lg shadow-indigo-500/10 border border-indigo-900/10">
-        <div className="relative bg-gradient-to-br from-indigo-700 via-indigo-600 to-violet-600 text-white px-6 py-6 lg:px-8">
-          <div className="absolute -right-12 -top-16 h-56 w-56 rounded-full bg-white/10 blur-3xl pointer-events-none" />
-          <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-            <div className="flex items-center gap-4">
-              <div className="h-14 w-14 rounded-2xl bg-white/15 border border-white/20 grid place-items-center"><UserCircle2 className="h-7 w-7" /></div>
-              <div>
-                <h1 className="text-2xl lg:text-3xl font-bold leading-tight">Dossiê do paciente</h1>
-                <p className="text-sm text-indigo-100 font-medium">Cadastro unificado e histórico de todos os atendimentos</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-3 rounded-2xl bg-white/15 border border-white/20 px-5 py-3 self-start lg:self-auto">
-              <Users className="h-6 w-6 text-indigo-100" />
-              <div>
-                <p className="text-2xl font-bold tabular-nums leading-none">{(porOrigem.todas ?? 0).toLocaleString("pt-BR")}</p>
-                <p className="text-[11px] font-semibold text-indigo-100 mt-0.5">{termo ? "na busca" : "pacientes cadastrados"}</p>
-              </div>
-            </div>
-          </div>
-        </div>
+    <div className="space-y-4 pb-16">
+      <CabecalhoPagina icon={ICONES.pacientes} titulo="Dossiê do paciente" descricao="Cadastro unificado e histórico de todos os atendimentos" />
 
-        {/* Busca + filtros */}
-        <div className="bg-white p-4 lg:p-5 space-y-4">
-          <div className="flex flex-col md:flex-row gap-3">
-            <div className="relative flex-1">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
-              <input
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                placeholder="Buscar por nome, CPF ou cartão SUS"
-                className="w-full h-13 py-3.5 pl-12 pr-11 rounded-2xl bg-white border-2 border-slate-200 text-sm font-semibold text-slate-800 outline-none shadow-sm focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/15"
-              />
-              {searchTerm && <button onClick={() => setSearchTerm("")} aria-label="Limpar busca" className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700"><X className="h-4 w-4" /></button>}
+      {/* Faixa compacta: total e origens do cadastro, que filtram a lista */}
+      <nav aria-label="Origem do cadastro" className="grid grid-cols-[repeat(auto-fit,minmax(7.25rem,1fr))] gap-2">
+        {filtrosOrigem.map(([k, r]) => {
+          const ativo = origem === k
+          const n = porOrigem[k]
+          if (k !== "todas" && !n && !ativo) return null
+          const Icone = iconeOrigem[k]
+          return (
+            <button key={k} type="button" onClick={() => setOrigem(ativo ? "todas" : k)} aria-pressed={ativo}
+              className={cn("flex min-w-0 items-center gap-3 rounded-2xl p-3 text-left transition-colors", FOCO, ativo ? "bg-primary text-primary-foreground" : "bg-card hover:bg-brand-soft")}>
+              <Icone aria-hidden className={cn("h-10 w-10 shrink-0 rounded-xl p-2.5", ativo ? "bg-white text-primary" : "bg-brand-soft text-primary")} />
+              <span className="min-w-0">
+                <span className="block text-xl font-semibold tabular-nums leading-tight">{n === undefined && k === "todas" ? "…" : (n ?? 0).toLocaleString("pt-BR")}</span>
+                <span className="block truncate text-xs font-medium">{k === "todas" ? (termo ? "Na busca" : "Todos") : r}</span>
+              </span>
+            </button>
+          )
+        })}
+      </nav>
+
+      <div className="overflow-hidden rounded-3xl bg-card">
+          <div className="flex flex-wrap items-center gap-3 p-4">
+            <h2 className="text-base font-semibold text-foreground">Pacientes</h2>
+            {origem !== "todas" && (
+              <button type="button" onClick={() => setOrigem("todas")} className={cn("inline-flex h-9 items-center gap-1.5 rounded-full bg-brand-soft px-4 text-xs font-semibold text-brand-strong", FOCO)}>
+                {origemDe(origem).r} <X aria-hidden className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <div className="relative order-last w-full min-w-0 sm:order-none sm:ml-auto sm:w-80">
+              <Search aria-hidden className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <input value={searchTerm} onChange={e => setSearchTerm(e.target.value)} placeholder="Buscar por nome, CPF ou cartão SUS" aria-label="Buscar paciente"
+                className="w-full h-10 pl-10 pr-11 rounded-full bg-muted border border-input text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" />
+              {searchTerm && <button type="button" onClick={() => setSearchTerm("")} aria-label="Limpar busca" className={cn("absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-full text-muted-foreground hover:text-foreground", FOCO)}><X className="h-4 w-4" /></button>}
             </div>
-            <div className="inline-flex rounded-2xl bg-slate-100 p-1 self-start">
+            <div className="ml-auto flex gap-1.5 sm:ml-0">
               {([["recentes", "Recentes"], ["nome", "A–Z"]] as const).map(([k, r]) => (
-                <button key={k} onClick={() => setOrdem(k)} aria-pressed={ordem === k} className={cn("h-11 px-5 rounded-xl text-xs font-bold transition-all", ordem === k ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500 hover:text-slate-700")}>{r}</button>
+                <button key={k} type="button" onClick={() => setOrdem(k)} aria-pressed={ordem === k} className={cn("h-9 px-4 rounded-full text-sm font-medium transition-colors", FOCO, ordem === k ? "bg-primary text-primary-foreground" : "bg-muted text-foreground hover:bg-brand-soft")}>{r}</button>
               ))}
             </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {filtrosOrigem.map(([k, r]) => {
-              const ativo = origem === k
-              const n = porOrigem[k]
-              if (k !== "todas" && !n && !ativo) return null
-              return (
-                <button key={k} onClick={() => setOrigem(k)} aria-pressed={ativo}
-                  className={cn("h-9 pl-3.5 pr-2.5 rounded-xl text-xs font-bold border inline-flex items-center gap-2.5 transition-all", ativo ? "bg-slate-800 border-slate-800 text-white shadow-sm" : "bg-white border-slate-200 text-slate-600 hover:border-slate-300")}>
-                  {r}
-                  <span className={cn("min-w-5 h-5 px-1.5 rounded-lg grid place-items-center text-[10px] tabular-nums", ativo ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600")}>{(n ?? 0).toLocaleString("pt-BR")}</span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      </div>
 
-      {/* Tabela */}
-      {carregando && linhas.length === 0 ? (
-        <div className="py-28 flex flex-col items-center gap-3"><Loader2 className="h-9 w-9 animate-spin text-indigo-500" /><p className="text-xs font-semibold text-slate-400">Carregando pacientes...</p></div>
-      ) : linhas.length === 0 ? (
-        <div className="py-24 bg-white rounded-3xl border border-slate-100 shadow-sm text-center">
-          <div className="h-16 w-16 rounded-2xl bg-slate-50 border border-slate-200 grid place-items-center mx-auto mb-4"><Search className="h-7 w-7 text-slate-300" /></div>
-          <p className="text-sm font-bold text-slate-600">Nenhum paciente encontrado</p>
-          <p className="text-xs text-slate-400 mt-1">Confira a grafia, busque pelo CPF ou mude o filtro de origem.</p>
-        </div>
-      ) : (
-        <div className={cn("bg-white rounded-3xl overflow-hidden border border-slate-200/70 shadow-sm transition-opacity", carregando && "opacity-60")}>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm min-w-[960px]">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                  <th className="py-3.5 pl-6 pr-4">Paciente</th>
-                  <th className="py-3.5 px-4">Documentos</th>
-                  <th className="py-3.5 px-4">Nascimento</th>
-                  <th className="py-3.5 px-4">Município</th>
-                  <th className="py-3.5 px-4 w-32">Origem</th>
-                  <th className="py-3.5 px-4 w-40">Atualizado</th>
-                  <th className="py-3.5 pl-4 pr-6 w-12" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {linhas.map(r => {
-                  const o = origemDe(r.origem_cadastro)
-                  const anos = idadeExtenso(r.data_nascimento)
-                  return (
-                    <tr key={r.id} tabIndex={0} onClick={() => abrir(r)} onKeyDown={e => { if (e.key === "Enter") abrir(r) }}
-                      className="group cursor-pointer hover:bg-indigo-50/40 focus:bg-indigo-50/60 outline-none transition-colors">
-                      <td className="py-3.5 pl-6 pr-4">
-                        <p className="font-bold text-slate-800 uppercase text-[13px] leading-tight group-hover:text-indigo-700">{r.full_name}</p>
-                        {(r.sexo || r.telefone) && <p className="text-[11px] text-slate-400 font-medium mt-0.5">{[r.sexo, r.telefone && maskTel(r.telefone)].filter(Boolean).join(" · ")}</p>}
-                      </td>
-                      <td className="py-3.5 px-4 font-mono text-xs font-semibold text-slate-600 whitespace-nowrap">
-                        {r.cpf ? <p>CPF {maskCPF(r.cpf)}</p> : null}
-                        {r.sus ? <p className="text-slate-400">SUS {maskCNS(r.sus)}</p> : null}
-                        {!r.cpf && !r.sus && <span className="text-slate-300">—</span>}
-                      </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        {r.data_nascimento ? <><p className="text-xs font-bold text-slate-700 tabular-nums">{bonito(paraISO(r.data_nascimento))}</p>{anos && <p className="text-[11px] text-slate-400 font-semibold">{anos}</p>}</> : <span className="text-slate-300">—</span>}
-                      </td>
-                      <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 uppercase whitespace-nowrap">{r.municipio ? `${r.municipio} · ${r.estado || "MA"}` : <span className="text-slate-300">—</span>}</td>
-                      <td className="py-3.5 px-4"><span className={cn("inline-flex px-2.5 py-1 rounded-full border text-[10px] font-bold", o.pill)}>{o.r}</span></td>
-                      <td className="py-3.5 px-4 text-xs text-slate-500 font-medium whitespace-nowrap">{r.ultima_atualizacao_em ? formatDistanceToNow(parseISO(r.ultima_atualizacao_em), { locale: ptBR, addSuffix: true }) : "—"}</td>
-                      <td className="py-3.5 pl-4 pr-6"><ChevronRight className="h-4 w-4 text-slate-300 group-hover:text-indigo-500 group-hover:translate-x-0.5 transition-all" /></td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-          <div className="bg-slate-50 px-6 py-3 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3">
-            <span className="text-xs text-slate-500 tabular-nums">
-              Mostrando <b className="text-slate-800">{(pagina * POR_PAGINA + 1).toLocaleString("pt-BR")}–{Math.min((pagina + 1) * POR_PAGINA, total).toLocaleString("pt-BR")}</b> de <b className="text-slate-800">{total.toLocaleString("pt-BR")}</b>
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button onClick={() => setPagina(n => Math.max(0, n - 1))} disabled={pagina === 0 || carregando} className="h-9 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1 text-slate-700 hover:bg-white disabled:opacity-40"><ChevronLeft className="h-4 w-4" /> Anterior</button>
-              <span className="px-2 text-xs text-slate-500 tabular-nums">Página <b className="text-slate-800">{pagina + 1}</b> de {totalPaginas.toLocaleString("pt-BR")}</span>
-              <button onClick={() => setPagina(n => Math.min(totalPaginas - 1, n + 1))} disabled={pagina >= totalPaginas - 1 || carregando} className="h-9 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1 text-slate-700 hover:bg-white disabled:opacity-40">Próxima <ChevronRight className="h-4 w-4" /></button>
-            </div>
-          </div>
-        </div>
-      )}
+          <Listagem<MasterPatient>
+            className="rounded-none border-0 border-t"
+            rotulo="Pacientes"
+            itens={linhas}
+            chave={r => String(r.id)}
+            nome={r => r.full_name || "Sem nome"}
+            meta={r => [idadeExtenso(r.data_nascimento), r.sexo].filter(Boolean).join(" · ") || "—"}
+            colunas={[
+              { id: "cpf", titulo: "CPF", celula: r => <span className="whitespace-nowrap">{r.cpf ? maskCPF(r.cpf) : "—"}</span> },
+              { id: "sus", titulo: "Cartão SUS", prioridade: 2, celula: r => r.sus ? maskCNS(r.sus) : "—" },
+              { id: "nascimento", titulo: "Nascimento", prioridade: 3, celula: r => r.data_nascimento ? bonito(paraISO(r.data_nascimento)) : "—" },
+              { id: "telefone", titulo: "Telefone", prioridade: 2, celula: r => r.telefone ? maskTel(r.telefone) : "—" },
+              { id: "municipio", titulo: "Município", prioridade: 2, celula: r => r.municipio ? `${r.municipio} · ${r.estado || "MA"}` : "—" },
+              { id: "origem", titulo: "Origem", celula: r => <SeloStatus rotulo={origemDe(r.origem_cadastro).r} tom={TOM_ORIGEM[r.origem_cadastro || ""] ?? "neutro"} /> },
+              { id: "atualizado", titulo: "Atualizado", prioridade: 3, celula: r => r.ultima_atualizacao_em ? formatDistanceToNow(parseISO(r.ultima_atualizacao_em), { locale: ptBR, addSuffix: true }) : "—" },
+            ]}
+            acoes={r => [{ rotulo: "Abrir dossiê", icon: ICONES.ver, onClick: () => abrir(r) }]}
+            onAbrir={abrir}
+            destaque={destaque}
+            paginacao={{ pagina: pagina + 1, porPagina: POR_PAGINA, total, onPagina: n => { if (!carregando) setPagina(n - 1) } }}
+            carregando={carregando}
+            atualizando={searchTerm !== termo}
+            erro={erroLista}
+            onTentarNovamente={() => setRecarga(n => n + 1)}
+            vazio={{
+              titulo: "Nenhum paciente encontrado",
+              dica: filtrosAtivos.length ? "Confira a grafia, busque pelo CPF ou mude o filtro de origem." : "Ainda não há pacientes cadastrados.",
+              filtros: filtrosAtivos,
+              acao: filtrosAtivos.length ? { rotulo: "Limpar filtros", onClick: limpar } : undefined,
+            }}
+          />
+      </div>
     </div>
   )
 }
@@ -600,10 +611,10 @@ export default function PacientesPage() {
 function Campo({ icon: Icon, rotulo, valor, onCopiar }: { icon: any; rotulo: string; valor?: string | null; onCopiar?: () => void }) {
   return (
     <div className="min-w-0 group">
-      <p className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-400"><Icon className="h-3.5 w-3.5" />{rotulo}
-        {onCopiar && valor && <button onClick={onCopiar} title={`Copiar ${rotulo}`} className="ml-1 p-0.5 rounded text-slate-300 hover:text-indigo-600 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"><Copy className="h-3 w-3" /></button>}
+      <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><Icon className="h-3.5 w-3.5" />{rotulo}
+        {onCopiar && valor && <button onClick={onCopiar} title={`Copiar ${rotulo}`} aria-label={`Copiar ${rotulo}`} className="ml-1 inline-flex h-7 w-7 items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:opacity-100 rounded text-muted-foreground hover:text-foreground opacity-100 lg:opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"><Copy className="h-3 w-3" /></button>}
       </p>
-      <p className={cn("mt-0.5 text-sm font-bold break-words", valor ? "text-slate-800" : "text-slate-300")}>{valor || "—"}</p>
+      <p className={cn("mt-0.5 text-sm font-semibold break-words", valor ? "text-foreground" : "text-muted-foreground")}>{valor || "—"}</p>
     </div>
   )
 }
@@ -611,24 +622,26 @@ function Campo({ icon: Icon, rotulo, valor, onCopiar }: { icon: any; rotulo: str
 function Grupo({ titulo, children }: { titulo: string; children: React.ReactNode }) {
   return (
     <div>
-      <p className="text-xs font-bold text-slate-500 mb-3">{titulo}</p>
-      <div className="grid grid-cols-2 gap-3">{children}</div>
+      <p className="text-xs font-semibold text-muted-foreground mb-3">{titulo}</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{children}</div>
     </div>
   )
 }
 
-function Entrada({ rotulo, k, form, setForm, cheio, upper, type }: { rotulo: string; k: string; form: Record<string, string>; setForm: (f: Record<string, string>) => void; cheio?: boolean; upper?: boolean; type?: string }) {
+function Entrada({ rotulo, k, form, setForm, cheio, upper, type, erro }: { rotulo: string; k: string; form: Record<string, string>; setForm: (f: Record<string, string>) => void; cheio?: boolean; upper?: boolean; type?: string; erro?: string }) {
   return (
-    <label className={cn("block", cheio && "col-span-2")}>
-      <span className="text-[11px] font-semibold text-slate-500">{rotulo}</span>
+    <label className={cn("block", cheio && "sm:col-span-2")}>
+      <span className="text-xs font-semibold text-muted-foreground">{rotulo}</span>
       <input
         type={type || "text"}
         value={form[k] ?? ""}
+        aria-invalid={!!erro}
         inputMode={MASCARAS[k] ? "numeric" : undefined}
         placeholder={k === "cpf" ? "000.000.000-00" : k === "sus" ? "000 0000 0000 0000" : k.startsWith("telefone") ? "(00) 00000-0000" : undefined}
         onChange={e => setForm({ ...form, [k]: MASCARAS[k] ? MASCARAS[k](e.target.value) : upper ? e.target.value.toUpperCase() : e.target.value })}
-        className="mt-1 w-full h-11 px-3 rounded-xl bg-white border border-slate-300 text-sm font-semibold text-slate-800 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/15"
+        className="mt-1 w-full h-10 px-3 rounded-lg bg-card border border-input text-sm font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 aria-invalid:border-destructive"
       />
+      {erro && <span role="alert" className="mt-1 block text-xs font-medium text-destructive">{erro}</span>}
     </label>
   )
 }

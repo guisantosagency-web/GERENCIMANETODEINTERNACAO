@@ -6,7 +6,8 @@
 //   if (!(await confirmar("Excluir este item?"))) return
 // O <FeedbackHost /> fica montado no layout raiz e desenha os dois.
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 import { toast, Toaster } from "sonner"
 import { AlertTriangle, CheckCircle2, Info, Trash2, X, XCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -79,7 +80,7 @@ export type OpcoesConfirmar = {
   perigo?: boolean
 }
 
-type Pedido = OpcoesConfirmar & { resolver: (ok: boolean) => void }
+type Pedido = OpcoesConfirmar & { resolver: (ok: boolean) => void; origem: HTMLElement | null }
 
 let ouvinte: ((p: Pedido) => void) | null = null
 
@@ -87,7 +88,8 @@ export function confirmar(opcoes: string | OpcoesConfirmar): Promise<boolean> {
   const o = typeof opcoes === "string" ? { mensagem: opcoes } : opcoes
   // Sem o host montado (não deve acontecer), cai no confirm do navegador
   if (!ouvinte) return Promise.resolve(typeof window !== "undefined" && window.confirm(o.mensagem))
-  return new Promise((resolver) => ouvinte!({ ...o, resolver }))
+  const origem = document.activeElement as HTMLElement | null
+  return new Promise((resolver) => ouvinte!({ ...o, resolver, origem }))
 }
 
 function rotulos(o: OpcoesConfirmar) {
@@ -108,57 +110,55 @@ function rotulos(o: OpcoesConfirmar) {
   }
 }
 
+// Sobre o AlertDialog do Radix: empilha corretamente sobre Dialog e Sheet, prende o foco e o devolve ao fechar.
+// Enter e espaço acionam apenas o botão focado; Esc cancela.
 function DialogoConfirmar({ pedido, fechar }: { pedido: Pedido; fechar: (ok: boolean) => void }) {
   const r = rotulos(pedido)
-  // Esc cancela, Enter confirma
-  useEffect(() => {
-    const tecla = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); fechar(false) }
-      if (e.key === "Enter") { e.preventDefault(); fechar(true) }
-    }
-    window.addEventListener("keydown", tecla)
-    return () => window.removeEventListener("keydown", tecla)
-  }, [fechar])
-
+  const voltar = useRef<HTMLButtonElement>(null)
+  const confirma = useRef<HTMLButtonElement>(null)
   const Icone = r.perigo ? Trash2 : Info
+
   return (
-    <div className="fixed inset-0 z-[200] grid place-items-center p-4">
-      <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[3px] animate-in fade-in duration-200" onClick={() => fechar(false)} />
-      <div
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="confirmar-titulo"
-        aria-describedby="confirmar-mensagem"
-        className="relative w-full max-w-[420px] rounded-3xl bg-white shadow-[0_24px_80px_-12px_rgba(15,23,42,0.45)] p-6 animate-in fade-in zoom-in-95 slide-in-from-bottom-2 duration-200"
-      >
-        <div className={cn("h-12 w-12 rounded-2xl grid place-items-center mb-4", r.perigo ? "bg-red-50" : "bg-primary/10")}>
-          <Icone className={cn("h-6 w-6", r.perigo ? "text-red-600" : "text-primary")} />
-        </div>
-        <h2 id="confirmar-titulo" className="text-lg font-bold text-slate-900">{r.titulo}</h2>
-        <p id="confirmar-mensagem" className="text-sm text-slate-600 mt-1.5 leading-relaxed whitespace-pre-line">{pedido.mensagem}</p>
-        {r.irreversivel && (
-          <p className="mt-3 text-xs font-semibold text-red-600 bg-red-50 rounded-xl px-3 py-2">Esta ação não pode ser desfeita.</p>
-        )}
-        <div className="mt-6 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-          <button
-            onClick={() => fechar(false)}
-            className="h-11 px-5 rounded-xl text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors"
-          >
-            {r.cancelarTexto}
-          </button>
-          <button
-            autoFocus
-            onClick={() => fechar(true)}
-            className={cn(
-              "h-11 px-5 rounded-xl text-sm font-semibold text-white shadow-sm transition-all active:scale-[0.98]",
-              r.perigo ? "bg-red-600 hover:bg-red-700 shadow-red-600/20" : "bg-primary hover:opacity-90 shadow-primary/20",
-            )}
-          >
-            {r.confirmarTexto}
-          </button>
-        </div>
-      </div>
-    </div>
+    <AlertDialogPrimitive.Root open onOpenChange={(aberto) => { if (!aberto) fechar(false) }}>
+      <AlertDialogPrimitive.Portal>
+        <AlertDialogPrimitive.Overlay className="fixed inset-0 z-[200] bg-slate-900/40 backdrop-blur-[3px] animate-in fade-in duration-200" />
+        <AlertDialogPrimitive.Content
+          onOpenAutoFocus={(e) => { e.preventDefault(); (r.perigo ? voltar : confirma).current?.focus() }}
+          onCloseAutoFocus={(e) => { e.preventDefault(); if (pedido.origem?.isConnected) pedido.origem.focus() }}
+          className="fixed left-1/2 top-1/2 z-[201] w-[calc(100%-2rem)] max-w-[420px] max-h-[calc(100dvh-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-3xl bg-white shadow-[0_24px_80px_-12px_rgba(15,23,42,0.45)] p-6 animate-in fade-in zoom-in-95 duration-200"
+        >
+          <div className={cn("h-12 w-12 rounded-2xl grid place-items-center mb-4", r.perigo ? "bg-red-50" : "bg-primary/10")}>
+            <Icone aria-hidden className={cn("h-6 w-6", r.perigo ? "text-red-600" : "text-primary")} />
+          </div>
+          <AlertDialogPrimitive.Title className="text-lg font-bold text-slate-900">{r.titulo}</AlertDialogPrimitive.Title>
+          <AlertDialogPrimitive.Description className="text-sm text-slate-600 mt-1.5 leading-relaxed whitespace-pre-line">{pedido.mensagem}</AlertDialogPrimitive.Description>
+          {r.irreversivel && (
+            <p className="mt-3 text-xs font-semibold text-red-700 bg-red-50 rounded-xl px-3 py-2">Esta ação não pode ser desfeita.</p>
+          )}
+          <div className="mt-6 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+            <button
+              ref={voltar}
+              type="button"
+              onClick={() => fechar(false)}
+              className="h-11 px-5 rounded-xl text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            >
+              {r.cancelarTexto}
+            </button>
+            <button
+              ref={confirma}
+              type="button"
+              onClick={() => fechar(true)}
+              className={cn(
+                "h-11 px-5 rounded-xl text-sm font-semibold text-white shadow-sm transition-all active:scale-[0.98] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                r.perigo ? "bg-red-600 hover:bg-red-700 shadow-red-600/20" : "bg-primary hover:opacity-90 shadow-primary/20",
+              )}
+            >
+              {r.confirmarTexto}
+            </button>
+          </div>
+        </AlertDialogPrimitive.Content>
+      </AlertDialogPrimitive.Portal>
+    </AlertDialogPrimitive.Root>
   )
 }
 

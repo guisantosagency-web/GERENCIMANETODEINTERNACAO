@@ -4,6 +4,7 @@ import type React from "react"
 
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { ICONES, Selo } from "@/components/pagina"
 import {
   Dialog,
   DialogContent,
@@ -16,7 +17,6 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useAuth } from "@/lib/auth-context"
-import { Pencil } from "lucide-react"
 
 import { avisar } from "@/lib/feedback"
 interface EditProcedenciaModalProps {
@@ -54,15 +54,17 @@ export function EditProcedenciaModal({ procedencia }: EditProcedenciaModalProps)
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8 text-primary hover:text-primary hover:bg-primary/10 rounded-lg"
+          aria-label={`Editar ${procedencia.name}`}
+          title={`Editar ${procedencia.name}`}
+          className="h-8 w-8 text-secondary-foreground"
         >
-          <Pencil className="h-4 w-4" />
+          <ICONES.editar className="h-4 w-4" />
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[425px]">
+      <DialogContent className="sm:max-w-md bg-card rounded-2xl max-h-[90vh] overflow-y-auto">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>Editar Unidade de Procedência</DialogTitle>
+            <DialogTitle className="flex items-center gap-3 text-base"><Selo icon={ICONES.procedencia} />Editar Unidade de Procedência</DialogTitle>
             <DialogDescription>
               Altere o nome da unidade. Todos os pacientes com esta procedência serão atualizados automaticamente.
             </DialogDescription>
@@ -77,6 +79,7 @@ export function EditProcedenciaModal({ procedencia }: EditProcedenciaModalProps)
                 placeholder="Ex: HOSPITAL MUNICIPAL"
                 required
                 autoComplete="off"
+                className="h-10 border-input"
               />
             </div>
           </div>

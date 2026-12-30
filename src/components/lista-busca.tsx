@@ -25,7 +25,7 @@ export function ListaBusca({
 }) {
   const [aberto, setAberto] = useState(false)
   return (
-    <Popover open={aberto} onOpenChange={setAberto}>
+    <Popover modal open={aberto} onOpenChange={setAberto}>
       <PopoverTrigger asChild>
         <Button
           type="button"
@@ -33,14 +33,14 @@ export function ListaBusca({
           role="combobox"
           aria-expanded={aberto}
           disabled={desabilitado}
-          className={cn("w-full justify-between font-semibold rounded-xl bg-white/70 px-3", !valor && "text-muted-foreground font-normal", className)}
+          className={cn("w-full justify-between font-medium rounded-lg bg-card px-3", !valor && "text-muted-foreground font-normal", className)}
         >
           <span className="truncate">{valor || placeholder}</span>
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="p-0 rounded-2xl shadow-premium z-[300]" style={{ width: largura }} align="start">
-        <Command className="rounded-2xl">
+      <PopoverContent className="p-0 rounded-lg shadow-xs z-[300]" style={{ width: largura }} align="start">
+        <Command className="rounded-lg">
           <CommandInput placeholder={buscaPlaceholder} className="h-11" />
           <CommandList>
             {carregando ? (

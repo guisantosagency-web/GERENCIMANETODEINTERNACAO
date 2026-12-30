@@ -1,12 +1,12 @@
 "use client"
 
+import { Cartao, LISTA_NO_CARTAO } from "./blocos"
 import { useState, useEffect, useMemo, useRef, memo } from "react"
 import { maskCNS, soDigitos } from "@/lib/mascaras"
 import { createBrowserClient } from "@supabase/ssr"
 import { createPortal } from "react-dom"
 import {
-  CalendarDays, Search, User, Users, CreditCard, ClipboardList,
-  Trash2, Plus, Clock, FileText, Settings2, PlusCircle,
+  CalendarDays, Search, User, Users, CreditCard, Trash2, Plus, FileText, Settings2, PlusCircle,
   CheckCircle2, AlertCircle, Loader2, ChevronRight, Printer, Activity, MapPin, Check
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -15,16 +15,24 @@ import { Label } from "@/components/ui/label"
 import { format, parseISO, addMonths, subMonths, subDays, addDays, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isToday } from "date-fns"
 import { ptBR } from "date-fns/locale"
 import { cn } from "@/lib/utils"
+import { FOCO, Secao } from "@/components/central-dashboards/ui"
+import { Bloco, CabecalhoPagina, Etapas, Grade, ICONES, PainelLateral } from "@/components/pagina"
 import { searchMasterPatients, upsertMasterPatient } from "@/lib/patient-search"
 import { ExamManagerModal } from "@/components/exam-manager-modal"
 import { useAuth } from "@/lib/auth-context"
 
 
 import { avisar, confirmar } from "@/lib/feedback"
+import { chavePessoa, mesmoPaciente, horarioPadrao } from "@/lib/regras-exames"
+import { Listagem, BotaoOcupado, useDestaque } from "@/components/listagem"
+import { Skeleton } from "@/components/ui/skeleton"
 import { ListaBusca } from "@/components/lista-busca"
 import { carregarMunicipios } from "@/components/recolhimento-dados"
 import { estados } from "@/lib/brazil-cities"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+const CAMPO = "h-10 bg-card border-input rounded-lg text-sm text-foreground"
+const ROTULO = "text-sm font-medium text-secondary-foreground"
+const BOTAO_ICONE = cn("h-10 w-10 shrink-0 grid place-items-center rounded-full border border-input bg-card hover:bg-muted disabled:opacity-60 transition-colors duration-150", FOCO)
 const FALLBACK_PROCEDURES = ["RAIO X", "TOMOGRAFIA", "ULTRASSONOGRAFIA", "MAMOGRAFIA", "ELETROCARDIOGRAMA"]
 const FALLBACK_TYPES: Record<string, string[]> = {
   "TOMOGRAFIA": ["SEM CONTRASTE", "COM CONTRASTE", "ANGIOTOMOGRAFIA"],
@@ -67,28 +75,30 @@ const SearchableAdder = memo(function SearchableAdder({ label, placeholder, valu
   }, [open])
 
   return (
-    <div className="space-y-1 relative" ref={containerRef}>
-      <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">{label}</Label>
+    <div className="space-y-1.5 relative" ref={containerRef}>
+      <Label className="text-sm font-medium text-secondary-foreground">{label}</Label>
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => (open ? setOpen(false) : abrir())}
-        className={`w-full h-12 bg-white border rounded-xl flex items-center px-4 text-left transition-all shadow-sm ${open ? "border-teal-500 ring-4 ring-teal-500/15" : "border-slate-300 hover:border-teal-400"}`}
+        className={cn("w-full h-10 bg-card border rounded-lg flex items-center px-3 text-left transition-colors duration-150", open ? "border-primary" : "border-input hover:bg-muted", FOCO)}
       >
-        <span className={`text-xs font-semibold uppercase flex-1 truncate ${value ? "text-slate-800" : "text-slate-400"}`}>{value || placeholder}</span>
-        <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${open ? "rotate-90 text-teal-500" : "text-slate-400"}`} />
+        <span className={cn("text-sm flex-1 truncate", value ? "text-foreground font-medium" : "text-muted-foreground")}>{value || placeholder}</span>
+        <ChevronRight aria-hidden className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-90")} />
       </button>
 
       {open && pos && createPortal(
         <div
           ref={listaRef}
           style={{ position: "fixed", left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.max }}
-          className="z-[300] flex flex-col bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95"
+          className="z-[300] flex flex-col bg-popover border rounded-lg shadow-md overflow-hidden animate-in fade-in duration-150"
         >
-          <div className="p-2.5 border-b border-slate-100 bg-slate-50 shrink-0">
+          <div className="p-2 border-b shrink-0">
             <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+              <Search aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <input
-                className="w-full h-10 bg-white border border-slate-300 rounded-xl pl-9 pr-3 text-xs font-semibold text-slate-800 outline-none focus:border-teal-500 focus:ring-4 focus:ring-teal-500/15"
+                aria-label="Filtrar"
+                className={cn("w-full h-9 bg-card border border-input rounded-lg pl-9 pr-3 text-sm text-foreground", FOCO)}
                 placeholder="Filtrar..."
                 value={search}
                 onChange={e => setSearch(e.target.value)}
@@ -97,7 +107,7 @@ const SearchableAdder = memo(function SearchableAdder({ label, placeholder, valu
             </div>
           </div>
           <div className="overflow-y-auto py-1 min-h-0">
-            {filtered.length === 0 && !(search && canAdd) && <p className="px-4 py-6 text-center text-xs text-slate-400">Nada encontrado.</p>}
+            {filtered.length === 0 && !(search && canAdd) && <p className="px-4 py-6 text-center text-sm text-muted-foreground">Nada encontrado.</p>}
             {filtered.map((o: string) => {
               const ativo = o === value
               return (
@@ -105,10 +115,10 @@ const SearchableAdder = memo(function SearchableAdder({ label, placeholder, valu
                   type="button"
                   key={o}
                   onClick={() => { onSelect(o); setOpen(false) }}
-                  className={`w-full text-left px-4 py-2.5 text-xs font-semibold uppercase flex items-center justify-between gap-2 transition-colors ${ativo ? "bg-teal-50 text-teal-700" : "text-slate-700 hover:bg-slate-50 hover:text-teal-700"}`}
+                  className={cn("w-full text-left px-4 py-2 text-sm flex items-center justify-between gap-2 outline-none focus-visible:bg-muted", ativo ? "bg-brand-soft text-brand-strong font-semibold" : "text-foreground hover:bg-muted")}
                 >
                   <span className="truncate">{o}</span>
-                  {ativo && <Check className="h-4 w-4 shrink-0 text-teal-600" />}
+                  {ativo && <Check aria-hidden className="h-4 w-4 shrink-0" />}
                 </button>
               )
             })}
@@ -117,7 +127,7 @@ const SearchableAdder = memo(function SearchableAdder({ label, placeholder, valu
             <button
               type="button"
               onClick={() => { onAddNew(search.toUpperCase()); onSelect(search.toUpperCase()); setOpen(false) }}
-              className="shrink-0 w-full text-left px-4 py-3 text-xs font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border-t border-teal-100"
+              className="shrink-0 w-full text-left px-4 py-3 text-sm font-semibold text-brand-strong hover:bg-brand-soft border-t outline-none focus-visible:bg-brand-soft"
             >
               + Cadastrar "{search.toUpperCase()}"
             </button>
@@ -151,12 +161,20 @@ export default function AgendamentoTab() {
   const [municipios, setMunicipios] = useState<string[]>([])
   const [carregandoMunicipios, setCarregandoMunicipios] = useState(true)
 
+  const [agendaCarregando, setAgendaCarregando] = useState(true)
+  const [agendaErro, setAgendaErro] = useState(false)
+  const [cancelando, setCancelando] = useState<string | null>(null)
+  const [tentou, setTentou] = useState(false)
+  const [erroVagas, setErroVagas] = useState(false)
+  const [destaque, destacar] = useDestaque()
+
   // Novos estados para gerenciamento de vagas
   const [selectedProcedureForVagas, setSelectedProcedureForVagas] = useState<string | null>(null)
   const [currentVagasMonth, setCurrentVagasMonth] = useState(new Date())
   const [slotsWithBalances, setSlotsWithBalances] = useState<any[]>([])
   const [isLoadingSlots, setIsLoadingSlots] = useState(false)
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+  const cadastroEscolhido = useRef(false)
   const [activeExamId, setActiveExamId] = useState<string | null>(null)
 
   const [formData, setFormData] = useState({
@@ -233,12 +251,14 @@ export default function AgendamentoTab() {
 
   const fetchSlotsWithBalances = async () => {
     setIsLoadingSlots(true)
+    setErroVagas(false)
+    setSlotsWithBalances([])
     try {
       const start = format(startOfMonth(currentVagasMonth), 'yyyy-MM-dd')
       const end = format(endOfMonth(currentVagasMonth), 'yyyy-MM-dd')
 
       // 1. Buscar todas as configurações de vagas para o mês e procedimento
-      const { data: slotConfigs } = await supabase
+      const { data: slotConfigs, error: erroConfig } = await supabase
         .from("exam_slots")
         .select("*")
         .eq("procedure_name", selectedProcedureForVagas)
@@ -246,7 +266,7 @@ export default function AgendamentoTab() {
         .lte("exam_date", end)
 
       // 2. Buscar contagem de agendamentos para o mês e procedimento
-      const { data: appointments } = await supabase
+      const { data: appointments, error: erroOcupadas } = await supabase
         .from("exam_appointments")
         .select("exam_date")
         .eq("procedure_name", selectedProcedureForVagas)
@@ -283,8 +303,10 @@ export default function AgendamentoTab() {
       }).filter(d => (d.total > 0 || d.occupied > 0) && d.dateStr >= todayStr) // Mostrar apenas dias futuros ou iguais a hoje que tenham configuração ou agendamentos
 
       setSlotsWithBalances(results)
+      if (erroConfig || erroOcupadas) setErroVagas(true)
     } catch (err) {
       console.error(err)
+      setErroVagas(true)
     } finally {
       setIsLoadingSlots(false)
     }
@@ -297,7 +319,9 @@ export default function AgendamentoTab() {
   }
 
   const handleNameInput = async (val: string) => {
-    setFormData(prev => ({ ...prev, patient_name: val }))
+    const limpar = cadastroEscolhido.current
+    cadastroEscolhido.current = false
+    setFormData(prev => ({ ...prev, patient_name: val, ...(limpar ? { cpf: "", sus: "", municipio: "", estado: "MA" } : {}) }))
     
     if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current)
 
@@ -317,6 +341,7 @@ export default function AgendamentoTab() {
   }
 
   const handleSelectPatient = (patient: any) => {
+    cadastroEscolhido.current = true
     setFormData(prev => ({
       ...prev,
       patient_name: (patient.full_name || patient.paciente || "").toUpperCase(),
@@ -354,21 +379,9 @@ export default function AgendamentoTab() {
           updated.exam_type = dynamicTypes[value][0] || ""
         }
 
-        // Lógica de horário padrão para Ultrassom conforme o dia da semana
-        const isUSG = (updated.procedure_name || "").toUpperCase().includes("ULTRASSONOGRAFIA") || 
-                      (updated.procedure_name || "").toUpperCase().includes("ULTRASSOM") || 
-                      (updated.procedure_name || "").toUpperCase().includes("USG")
-
-        if (isUSG && (field === 'exam_date' || field === 'procedure_name')) {
-          const dateStr = updated.exam_date
-          if (dateStr) {
-            const date = new Date(dateStr + 'T00:00:00')
-            const day = date.getDay()
-            if (day === 2) updated.exam_time = "09:00" // Terça
-            else if (day === 4) updated.exam_time = "07:00" // Quinta
-            else if (day === 5) updated.exam_time = "14:00" // Sexta
-          }
-        }
+        // Horário sugerido: muda com o procedimento; no ultrassom, também com a data
+        if (field === 'procedure_name') updated.exam_time = horarioPadrao(updated.procedure_name, updated.exam_date)
+        else if (field === 'exam_date' && /ULTRASSOM|ULTRASSONOGRAFIA|USG/i.test(updated.procedure_name)) updated.exam_time = horarioPadrao(updated.procedure_name, value)
 
         return updated
       }
@@ -385,6 +398,7 @@ export default function AgendamentoTab() {
       }])
       if (error) throw error
       await loadConfig()
+      avisar("Especificação cadastrada.", "sucesso")
     } catch (e: any) {
       avisar("Erro ao cadastrar especificação: " + e.message)
     }
@@ -394,11 +408,13 @@ export default function AgendamentoTab() {
     e.preventDefault()
 
     // Validação básica inicial antes de abrir a janela
-    if (!formData.patient_name) return
-    if (exams.some(x => !x.procedure_name)) { avisar("Selecione o procedimento do exame antes de confirmar."); return }
+    if (isSubmitting) return
+    setTentou(true)
+    if (!formData.patient_name.trim()) return
+    if (exams.some(x => !x.procedure_name)) return
     
     // Abrir a janela IMEDIATAMENTE no clique para evitar bloqueio de pop-up
-    const printWindow = window.open('', '_blank')
+    let printWindow = window.open('', '_blank')
     if (printWindow) {
       printWindow.document.write('<html><head><title>Processando...</title></head><body style="display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;color:#64748b;"><div><p style="font-weight:bold;text-align:center;">Processando agendamento...</p><p style="font-size:12px;text-align:center;">Por favor, não feche esta janela.</p></div></body></html>')
     }
@@ -416,7 +432,7 @@ export default function AgendamentoTab() {
         if (!exam.procedure_name || !exam.exam_date) continue
 
         if (exam.exam_date < hojeStr) {
-          avisar(`⚠️ DATA JÁ PASSOU!\n\n"${exam.procedure_name}" está com a data ${format(parseISO(exam.exam_date), 'dd/MM/yyyy')}. Escolha hoje ou uma data futura.`)
+          avisar(`Data já passou\n\n"${exam.procedure_name}" está com a data ${format(parseISO(exam.exam_date), 'dd/MM/yyyy')}. Escolha hoje ou uma data futura.`, "aviso")
           printWindow?.close()
           setIsSubmitting(false)
           return
@@ -428,7 +444,7 @@ export default function AgendamentoTab() {
           Math.abs(new Date(o.exam_date + 'T00:00:00').getTime() - new Date(exam.exam_date + 'T00:00:00').getTime()) <= 30 * 86400000
         )
         if (conflitoNoPedido) {
-          avisar(`⚠️ RESTRIÇÃO DE 30 DIAS!\n\nO pedido tem "${exam.procedure_name} (${exam.exam_type})" em ${format(parseISO(exam.exam_date), 'dd/MM/yyyy')} e em ${format(parseISO(conflitoNoPedido.exam_date), 'dd/MM/yyyy')}. Não é permitido repetir o mesmo exame em menos de 30 dias.`)
+          avisar(`Restrição de 30 dias\n\nO pedido tem "${exam.procedure_name} (${exam.exam_type})" em ${format(parseISO(exam.exam_date), 'dd/MM/yyyy')} e em ${format(parseISO(conflitoNoPedido.exam_date), 'dd/MM/yyyy')}. Não é permitido repetir o mesmo exame em menos de 30 dias.`, "aviso")
           printWindow?.close()
           setIsSubmitting(false)
           return
@@ -441,7 +457,7 @@ export default function AgendamentoTab() {
           e.exam_date === exam.exam_date
         )
         if (sameExamsInOrder.length > 1) {
-          avisar(`⚠️ PROCEDIMENTOS DUPLICADOS!\n\nVocê está tentando agendar o procedimento "${exam.procedure_name} (${exam.exam_type})" mais de uma vez para este paciente na mesma data.`)
+          avisar(`Procedimentos duplicados\n\nVocê está tentando agendar o procedimento "${exam.procedure_name} (${exam.exam_type})" mais de uma vez para este paciente na mesma data.`, "aviso")
           printWindow?.close()
           setIsSubmitting(false)
           return
@@ -452,32 +468,38 @@ export default function AgendamentoTab() {
         const thirtyDaysAgo = format(subDays(requestedDate, 30), 'yyyy-MM-dd')
         const thirtyDaysLater = format(addDays(requestedDate, 30), 'yyyy-MM-dd')
 
-        let duplicateQuery = supabase
-          .from("exam_appointments")
-          .select("exam_date, procedure_name, exam_type")
-          .eq("procedure_name", exam.procedure_name)
-          .eq("exam_type", exam.exam_type) // Agora filtra pela especificação
-          .neq("exam_date", exam.exam_date) // Ignora a mesma data (permite duplicatas no mesmo dia)
-          .neq("status", "cancelado")
-          .gte("exam_date", thirtyDaysAgo)
-          .lte("exam_date", thirtyDaysLater)
+        // Procura por CPF, SUS e nome: o agendamento anterior pode ter sido feito sem um dos documentos
+        const paciente = { patient_name: formData.patient_name.toUpperCase(), cpf: cleanCPF, sus }
+        const buscas = ([["cpf", cleanCPF], ["sus", sus], ["patient_name", paciente.patient_name]] as const)
+          .filter(([, v]) => !!v)
+          .map(([campo, v]) => supabase.from("exam_appointments")
+            .select("exam_date, patient_name, cpf, sus")
+            .eq(campo, v as string)
+            .eq("procedure_name", exam.procedure_name)
+            .eq("exam_type", exam.exam_type)
+            .neq("status", "cancelado")
+            .gte("exam_date", thirtyDaysAgo)
+            .lte("exam_date", thirtyDaysLater))
+        const respostas = await Promise.all(buscas)
+        const falha = respostas.find(r => r.error)
+        if (falha) throw falha.error
+        const anteriores = respostas.flatMap(r => r.data || []).filter(a => mesmoPaciente(a, paciente))
 
-        if (cleanCPF) {
-          duplicateQuery = duplicateQuery.eq("cpf", cleanCPF)
-        } else if (sus) {
-          duplicateQuery = duplicateQuery.eq("sus", sus)
-        } else {
-          duplicateQuery = duplicateQuery.eq("patient_name", formData.patient_name.toUpperCase())
-        }
-
-        const { data: existingAppts } = await duplicateQuery.limit(1)
-
-        if (existingAppts && existingAppts.length > 0) {
-          const foundDate = format(parseISO(existingAppts[0].exam_date), 'dd/MM/yyyy')
-          avisar(`⚠️ RESTRIÇÃO DE 30 DIAS!\n\nO paciente já possui agendamento para "${exam.procedure_name} (${exam.exam_type})" em ${foundDate}.\n\nNão é permitido realizar o mesmo procedimento com a mesma especificação em um intervalo inferior a 30 dias (exceto no mesmo dia).`)
+        const emOutroDia = anteriores.find(a => a.exam_date !== exam.exam_date)
+        if (emOutroDia) {
+          const foundDate = format(parseISO(emOutroDia.exam_date), 'dd/MM/yyyy')
+          avisar(`Restrição de 30 dias\n\nO paciente já possui agendamento para "${exam.procedure_name} (${exam.exam_type})" em ${foundDate}.\n\nNão é permitido realizar o mesmo procedimento com a mesma especificação em um intervalo inferior a 30 dias (exceto no mesmo dia).`, "aviso")
           printWindow?.close()
           setIsSubmitting(false)
           return
+        }
+        if (anteriores.length > 0) {
+          printWindow?.close()
+          if (!(await confirmar(`Este paciente já tem "${exam.procedure_name} (${exam.exam_type})" marcado em ${format(parseISO(exam.exam_date), 'dd/MM/yyyy')}. Marcar mais um no mesmo dia? Vai ocupar outra vaga.`))) {
+            setIsSubmitting(false)
+            return
+          }
+          printWindow = window.open('', '_blank')
         }
 
         // 2. Validação de vagas (Saldo)
@@ -504,8 +526,8 @@ export default function AgendamentoTab() {
         if (occupied >= total) {
           const dia = format(parseISO(exam.exam_date), 'dd/MM/yyyy')
           avisar(total === 0
-            ? `⚠️ SEM VAGAS DEFINIDAS!\n\nNão há vagas configuradas para "${exam.procedure_name}" no dia ${dia}. Defina as vagas em Config. Vagas.`
-            : `⚠️ VAGAS ESGOTADAS!\n\nO procedimento "${exam.procedure_name}" para o dia ${dia} atingiu o limite de ${total} vagas.`)
+            ? `Sem vagas definidas\n\nNão há vagas configuradas para "${exam.procedure_name}" no dia ${dia}. Defina as vagas em Config. Vagas.`
+            : `Vagas esgotadas\n\nO procedimento "${exam.procedure_name}" para o dia ${dia} atingiu o limite de ${total} vagas.`, "aviso")
           printWindow?.close()
           setIsSubmitting(false)
           return
@@ -540,7 +562,7 @@ export default function AgendamentoTab() {
           .eq("is_encaixe", false).or("exam_type.is.null,exam_type.neq.SISREG")
         if ((depois || 0) > totais[chave]) {
           await supabase.from("exam_appointments").delete().in("id", (data || []).map((r: any) => r.id))
-          avisar(`⚠️ A última vaga de "${proc}" em ${format(parseISO(dia), 'dd/MM/yyyy')} acabou de ser ocupada por outro agendamento. Nada foi salvo, escolha outro dia.`)
+          avisar(`A última vaga de "${proc}" em ${format(parseISO(dia), 'dd/MM/yyyy')} acabou de ser ocupada por outro agendamento. Nada foi salvo, escolha outro dia.`, "aviso")
           printWindow?.close()
           fetchSlotsWithBalances()
           return
@@ -558,6 +580,13 @@ export default function AgendamentoTab() {
 
       avisar("Agendamento realizado com sucesso!")
       
+      cadastroEscolhido.current = false
+      setTentou(false)
+      if (inserts.some(i => i.exam_date === selectedAgendadoDate)) {
+        destacar(chavePessoa(inserts[0]))
+        loadDateAppointments(selectedAgendadoDate)
+      }
+
       // Preencher a janela que já está aberta
       if (data && data.length > 0) {
         printAppointment({ ...data[0], all_procedures: data }, printWindow)
@@ -570,7 +599,7 @@ export default function AgendamentoTab() {
       setExams([{
         id: Math.random().toString(36).substr(2, 9),
         exam_date: format(new Date(), 'yyyy-MM-dd'),
-        exam_time: format(new Date(), 'HH:mm'),
+        exam_time: "07:00",
         procedure_name: "",
         exam_type: "",
         isSlotSelected: false
@@ -585,17 +614,22 @@ export default function AgendamentoTab() {
   }
 
   useEffect(() => {
+    setDateAppointments([])
     loadDateAppointments(selectedAgendadoDate)
   }, [selectedAgendadoDate])
 
   const loadDateAppointments = async (date: string) => {
-    const { data } = await supabase
+    setAgendaCarregando(true)
+    setAgendaErro(false)
+    const { data, error } = await supabase
       .from("exam_appointments")
       .select("*")
       .eq("exam_date", date)
       .neq("status", "cancelado")
       .order("exam_time")
-    setDateAppointments(data || [])
+    if (error) setAgendaErro(true)
+    else setDateAppointments(data || [])
+    setAgendaCarregando(false)
   }
 
   const groupedAppointments = useMemo(() => {
@@ -603,11 +637,12 @@ export default function AgendamentoTab() {
       ? dateAppointments.filter(a => a.patient_name.toLowerCase().includes(appointmentSearch.toLowerCase()))
       : dateAppointments
 
-    // Agrupa por patient_name + exam_date (embora a data já esteja filtrada no carregamento)
+    // Agrupa por pessoa (nome + documento) + exam_date (embora a data já esteja filtrada no carregamento)
     const groups: Record<string, any[]> = {}
     list.forEach(a => {
-      if (!groups[a.patient_name]) groups[a.patient_name] = []
-      groups[a.patient_name].push(a)
+      const k = chavePessoa(a)
+      if (!groups[k]) groups[k] = []
+      groups[k].push(a)
     })
 
     return Object.values(groups).map(group => {
@@ -619,14 +654,22 @@ export default function AgendamentoTab() {
     })
   }, [dateAppointments, appointmentSearch])
 
-  const cancelAppointment = async (id: string, name: string) => {
-    if (!(await confirmar(`Cancelar o agendamento de ${name}?`))) return
+  const cancelGroup = async (group: any) => {
+    const nome = group.patient_name
+    const varios = group.all_procedures.length > 1
+    if (!(await confirmar(varios ? `Deseja cancelar TODOS os exames de ${nome}?` : `Cancelar o agendamento de ${nome}?`))) return
+    setCancelando(chavePessoa(group))
     try {
-      await supabase.from('exam_appointments').update({ status: 'cancelado' }).eq('id', id)
-      loadDateAppointments(selectedAgendadoDate)
+      const respostas = await Promise.all(group.all_procedures.map((p: any) =>
+        supabase.from('exam_appointments').update({ status: 'cancelado' }).eq('id', p.id)))
+      if (respostas.some((r: any) => r.error)) avisar('Erro ao cancelar', "erro")
+      else avisar(`Agendamento de ${nome} cancelado.`, "sucesso")
+      await loadDateAppointments(selectedAgendadoDate)
     } catch (err) {
       console.error(err)
       avisar('Erro ao cancelar')
+    } finally {
+      setCancelando(null)
     }
   }
 
@@ -651,7 +694,7 @@ export default function AgendamentoTab() {
 
     // Busca todos os exames do mesmo paciente na mesma data para agrupar no comprovante
     const patientAppts = dateAppointments.filter(a =>
-      a.patient_name === patientName &&
+      chavePessoa(a) === chavePessoa(appt.patient_name ? appt : appt.all_procedures[0]) &&
       a.exam_date === examDate &&
       a.status !== 'cancelado'
     ).sort((a, b) => (a.exam_time || "").localeCompare(b.exam_time || ""))
@@ -844,96 +887,103 @@ export default function AgendamentoTab() {
     }
   }
 
+  const semProcedimento = exams.some(x => !x.procedure_name)
+  const semVaga = exams.some(x => !x.isSlotSelected)
+  const etapaAtual = !formData.patient_name ? 0 : semProcedimento ? 1 : semVaga ? 2 : 3
+
   return (
-    <div className="space-y-10 animate-in fade-in slide-in-from-bottom-4 duration-700 relative">
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-8">
+    <div className="space-y-4 animate-in fade-in duration-150 relative">
+      <CabecalhoPagina
+        icon={ICONES.agendar}
+        titulo="Agendamentos"
+        descricao="Paciente, exame e vaga em um só lugar"
+        meio={
+          <Etapas
+            className="p-2"
+            atual={etapaAtual}
+            itens={[
+              { rotulo: "Paciente", icon: ICONES.paciente },
+              { rotulo: "Exame", icon: ICONES.exames },
+              { rotulo: "Data", icon: ICONES.data },
+              { rotulo: "Confirmação", icon: ICONES.confirmar },
+            ]}
+          />
+        }
+        acoes={
+          <Button onClick={() => setIsManagerOpen(true)} type="button" variant="outline" className="h-9 gap-2">
+            <Settings2 className="h-4 w-4" /> Ajustes oficiais
+          </Button>
+        }
+      />
 
-        {/* FORM SIDE */}
-        <div className="xl:col-span-8 flex flex-col gap-6">
-          <div className="bg-white rounded-3xl p-6 lg:p-8 shadow-sm border border-slate-200/70 relative">
-            <div className="-mx-6 lg:-mx-8 -mt-6 lg:-mt-8 mb-8 px-6 lg:px-8 py-6 rounded-t-3xl bg-gradient-to-r from-teal-700 via-teal-600 to-emerald-500 text-white flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-4">
-                <div className="h-14 w-14 bg-white/15 border border-white/25 rounded-2xl grid place-items-center">
-                  <CalendarDays className="h-7 w-7" />
-                </div>
-                <div>
-                  <h2 className="text-2xl font-bold leading-tight">Novo agendamento de exame</h2>
-                  <p className="text-sm text-teal-50/80 font-medium">Paciente, exame e vaga em um só lugar</p>
-                </div>
-              </div>
-              <Button onClick={() => setIsManagerOpen(true)} type="button" variant="ghost" className="bg-white/15 hover:bg-white/25 text-white border border-white/25 font-semibold text-xs gap-2 rounded-xl h-10 hover:text-white">
-                <Settings2 className="h-4 w-4" /> Ajustes Oficiais
-              </Button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-8">
-              <div className="grid grid-cols-1 md:grid-cols-6 gap-5">
-
-                <div className="md:col-span-6"><TituloSecao n={1} titulo="Paciente" detalhe="Busque um cadastro existente ou digite um novo" /></div>
-
-                {/* Paciente Section */}
-                <div className="md:col-span-6 space-y-1 relative" ref={dropdownRef}>
-                  <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Nome Completo do Paciente</Label>
-                  <div className="relative group">
+      <Grade>
+        <form noValidate onSubmit={handleSubmit} className="col-span-12 xl:col-span-8 min-w-0 space-y-4">
+            <Secao icon={ICONES.paciente} titulo="Paciente" detalhe="Busque um cadastro existente ou digite um novo">
+              <div className="grid grid-cols-1 md:grid-cols-6 gap-4">
+                <div className="md:col-span-6 space-y-1.5 relative" ref={dropdownRef}>
+                  <Label className={ROTULO}>Nome completo do paciente</Label>
+                  <div className="relative">
                     <Input
                       required
                       autoComplete="off"
-                      placeholder="BUSCAR OU DIGITAR NOME..."
+                      placeholder="Buscar ou digitar nome..."
                       value={formData.patient_name}
                       onChange={e => handleNameInput(e.target.value)}
-                      className="h-14 pl-12 !bg-white border-slate-300 rounded-xl text-sm font-semibold uppercase text-slate-800 shadow-sm focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15"
+                      aria-invalid={tentou && !formData.patient_name.trim()}
+                      className={cn(CAMPO, "pl-10")}
                     />
-                    <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400 group-focus-within:text-teal-500" />
+                    <Search aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   </div>
+                  {tentou && !formData.patient_name.trim() && <p role="alert" className="text-sm font-medium text-destructive">Informe o nome do paciente.</p>}
                   {showDropdown && (
-                    <div className="absolute z-50 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden animate-in fade-in zoom-in-95">
-                      <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                    <div className="absolute z-50 mt-1 w-full bg-popover border rounded-lg shadow-md overflow-hidden animate-in fade-in duration-150">
+                      <div className="max-h-60 overflow-y-auto divide-y">
                         {searchResults.length > 0 ? (
                           searchResults.map(p => (
-                            <button key={p.id} type="button" onClick={() => handleSelectPatient(p)} className="w-full text-left px-5 py-3 flex items-center justify-between hover:bg-slate-50 group transition-all text-slate-700">
-                              <div>
-                                <p className="font-bold uppercase text-[11px] tracking-tight group-hover:text-teal-600">{p.full_name || p.paciente}</p>
-                                <p className="text-[9px] text-slate-500 font-bold mt-0.5">CPF: {maskCPF(p.cpf || "")} {p.municipio ? `• ${p.municipio}` : ''}</p>
+                            <button key={p.id} type="button" onClick={() => handleSelectPatient(p)} className="w-full text-left px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-muted outline-none focus-visible:bg-muted">
+                              <div className="min-w-0">
+                                <p className="font-semibold text-sm text-foreground truncate">{p.full_name || p.paciente}</p>
+                                <p className="text-xs text-muted-foreground mt-0.5">CPF: {maskCPF(p.cpf || "")} {p.municipio ? `• ${p.municipio}` : ''}</p>
                               </div>
-                              <ChevronRight className="h-4 w-4 text-slate-300 group-hover:text-teal-500" />
+                              <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
                             </button>
                           ))
                         ) : (
-                          <div className="p-5 text-center text-[10px] font-bold uppercase text-slate-500">Nenhum cadastro encontrado. <span className="text-teal-600">Deseja cadastrar como novo?</span></div>
+                          <div className="p-4 text-center text-sm text-muted-foreground">Nenhum cadastro encontrado. <span className="font-semibold text-foreground">Deseja cadastrar como novo?</span></div>
                         )}
                       </div>
                     </div>
                   )}
                 </div>
 
-                <div className="md:col-span-2 space-y-1">
-                  <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">CPF</Label>
+                <div className="md:col-span-2 space-y-1.5">
+                  <Label className={ROTULO}>CPF</Label>
                   <div className="relative">
-                    <Input value={formData.cpf} onChange={e => setFormData(p => ({ ...p, cpf: maskCPF(e.target.value) }))} className="h-12 pl-10 !bg-white border-slate-300 rounded-xl text-sm font-semibold text-slate-800 shadow-sm focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15" placeholder="000.000.000-00" />
-                    <CreditCard className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                    <Input value={formData.cpf} onChange={e => setFormData(p => ({ ...p, cpf: maskCPF(e.target.value) }))} className={cn(CAMPO, "pl-10 tabular-nums")} placeholder="000.000.000-00" />
+                    <CreditCard aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   </div>
                 </div>
 
-                <div className="md:col-span-2 space-y-1">
-                  <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Cartão SUS</Label>
+                <div className="md:col-span-2 space-y-1.5">
+                  <Label className={ROTULO}>Cartão SUS</Label>
                   <div className="relative">
-                    <Input value={maskCNS(formData.sus)} inputMode="numeric" onChange={e => setFormData(p => ({ ...p, sus: soDigitos(e.target.value).slice(0, 15) }))} className="h-12 pl-10 !bg-white border-slate-300 rounded-xl text-sm font-semibold text-slate-800 shadow-sm focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15" placeholder="000 0000 0000 0000" />
-                    <Users className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                    <Input value={maskCNS(formData.sus)} inputMode="numeric" onChange={e => setFormData(p => ({ ...p, sus: soDigitos(e.target.value).slice(0, 15) }))} className={cn(CAMPO, "pl-10 tabular-nums")} placeholder="000 0000 0000 0000" />
+                    <Users aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   </div>
                 </div>
 
-                <div className="md:col-span-2 space-y-1">
-                  <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Chave SISREG</Label>
+                <div className="md:col-span-2 space-y-1.5">
+                  <Label className={ROTULO}>Chave SISREG</Label>
                   <div className="relative">
-                    <Input value={formData.chave_sisreg} onChange={e => setFormData(p => ({ ...p, chave_sisreg: e.target.value }))} className="h-12 pl-10 !bg-white border-slate-300 rounded-xl text-sm font-semibold text-slate-800 shadow-sm focus-visible:border-purple-500 focus-visible:ring-4 focus-visible:ring-purple-500/15" placeholder="APENAS NÚMEROS" />
-                    <FileText className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                    <Input value={formData.chave_sisreg} onChange={e => setFormData(p => ({ ...p, chave_sisreg: e.target.value }))} className={cn(CAMPO, "pl-10")} placeholder="Apenas números" />
+                    <FileText aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   </div>
                 </div>
 
-                <div className="md:col-span-2 space-y-1">
-                  <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">UF</Label>
+                <div className="md:col-span-2 space-y-1.5">
+                  <Label className={ROTULO}>UF</Label>
                   <Select value={formData.estado || "MA"} onValueChange={(uf) => setFormData(p => ({ ...p, estado: uf, municipio: "" }))}>
-                    <SelectTrigger className="w-full !h-12 rounded-xl !bg-white border border-slate-300 shadow-sm text-xs font-bold text-slate-700">
+                    <SelectTrigger className="w-full !h-10 rounded-lg !bg-card border border-input text-sm">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="z-[300] max-h-72 min-w-[5rem]">
@@ -942,8 +992,8 @@ export default function AgendamentoTab() {
                   </Select>
                 </div>
 
-                <div className="md:col-span-4 space-y-1">
-                  <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Município</Label>
+                <div className="md:col-span-4 space-y-1.5 min-w-0">
+                  <Label className={ROTULO}>Município</Label>
                   <ListaBusca
                     valor={formData.municipio}
                     opcoes={municipios}
@@ -952,25 +1002,26 @@ export default function AgendamentoTab() {
                     buscaPlaceholder="Digite o nome..."
                     vazio="Nenhum município encontrado."
                     carregando={carregandoMunicipios}
-                    className="!h-12 !bg-white !border-slate-300 !shadow-sm !text-slate-900 text-xs font-bold uppercase"
-                    largura={380}
+                    className="!h-10 !rounded-lg !bg-card !border-input text-sm !font-medium"
+                    largura={320}
                   />
                 </div>
+              </div>
+            </Secao>
 
-                {/* Exames List - NEW INLINE WORKFLOW */}
-                <div className="md:col-span-6 pt-4 space-y-6 border-t border-slate-100 mt-2">
-                  <TituloSecao n={2} titulo="Exames" detalhe="Escolha o procedimento e a vaga disponível" />
-
+            <Secao icon={ICONES.exames} titulo="Exames" detalhe="Escolha o procedimento e a vaga disponível">
+              <div className="space-y-4 min-w-0">
                   {exams.map((exam, idx) => (
-                    <div key={exam.id} className="space-y-6 animate-in fade-in slide-in-from-top-2 duration-500">
-                      {/* Row Header: Procedure Selection & Inline Details if Selected */}
-                      <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80">
-                        <div className="flex flex-wrap items-end gap-4">
-                          <div className="flex-1 min-w-[240px] space-y-1">
-                            <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Procedimento {idx + 1}</Label>
-                            <div className="relative group">
-                              <select 
-                                value={exam.procedure_name || ""} 
+                    <div key={exam.id} className="space-y-4">
+                      <div className="p-3 rounded-xl border bg-muted/40">
+                        <div className="flex flex-wrap items-end gap-3">
+                          <div className="flex-1 min-w-[220px] space-y-1.5">
+                            <Label className={ROTULO}>Procedimento {idx + 1}</Label>
+                            <div className="flex items-center gap-2">
+                              <select
+                                aria-label={`Procedimento ${idx + 1}`}
+                                aria-invalid={tentou && !exam.procedure_name}
+                                value={exam.procedure_name || ""}
                                 onChange={e => {
                                   const val = e.target.value
                                   updateExam(exam.id, 'procedure_name', val)
@@ -978,22 +1029,23 @@ export default function AgendamentoTab() {
                                   setSelectedProcedureForVagas(val)
                                   setActiveExamId(exam.id)
                                 }}
-                                className="w-full h-12 bg-white border border-slate-300 px-4 rounded-xl text-xs font-semibold text-slate-800 uppercase outline-none focus:border-teal-500 focus:ring-4 focus:ring-teal-500/15 shadow-sm transition-all"
+                                className={cn("w-full min-w-0 h-10 bg-card border border-input px-3 rounded-lg text-sm font-medium text-foreground", FOCO)}
                               >
-                                <option value="">SELECIONE UM PROCEDIMENTO...</option>
+                                <option value="">Selecione um procedimento...</option>
                                 {dynamicProcedures.map(p => <option key={p} value={p}>{p}</option>)}
                               </select>
                               {exams.length > 1 && (
-                                <button type="button" onClick={() => removeExam(exam.id)} className="absolute -right-2 -top-2 h-6 w-6 bg-white text-rose-400 hover:text-rose-600 rounded-full shadow-sm border border-slate-100 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                                  <Trash2 className="h-3 w-3" />
+                                <button type="button" onClick={() => removeExam(exam.id)} aria-label={`Remover exame ${idx + 1}`} title="Remover exame" className={cn("h-10 w-10 shrink-0 grid place-items-center rounded-lg border border-input text-destructive hover:bg-muted", FOCO)}>
+                                  <Trash2 aria-hidden className="h-4 w-4" />
                                 </button>
                               )}
                             </div>
+                            {tentou && !exam.procedure_name && <p role="alert" className="text-sm font-medium text-destructive">Selecione o procedimento.</p>}
                           </div>
 
                           {exam.isSlotSelected && (
                             <>
-                              <div className="flex-1 min-w-[180px] space-y-1 animate-in zoom-in-95 duration-300">
+                              <div className="flex-1 min-w-[180px]">
                                 <SearchableAdder
                                   label="Especificação"
                                   placeholder="Selecione..."
@@ -1004,68 +1056,73 @@ export default function AgendamentoTab() {
                                   onAddNew={(v: string) => handleAddNewType(exam.procedure_name, v)}
                                 />
                               </div>
-                              <div className="w-[170px] space-y-1 animate-in zoom-in-95 duration-300">
-                                <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Data</Label>
-                                <Input type="date" value={exam.exam_date} onChange={e => updateExam(exam.id, 'exam_date', e.target.value)} className="h-12 !bg-white border-slate-300 rounded-xl text-sm font-semibold text-slate-800 shadow-sm focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15" />
+                              <div className="w-[170px] space-y-1.5">
+                                <Label className={ROTULO}>Data</Label>
+                                <Input type="date" value={exam.exam_date} onChange={e => updateExam(exam.id, 'exam_date', e.target.value)} className={CAMPO} />
                               </div>
-                              <div className="w-[130px] space-y-1 animate-in zoom-in-95 duration-300">
-                                <Label className="text-[13px] font-semibold text-slate-700 ml-0.5">Horário</Label>
-                                <Input type="time" value={String(exam.exam_time || "").slice(0, 5)} onChange={e => updateExam(exam.id, 'exam_time', e.target.value)} className="h-12 !bg-white border-slate-300 rounded-xl text-sm font-semibold text-slate-800 shadow-sm focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15" />
+                              <div className="w-[130px] space-y-1.5">
+                                <Label className={ROTULO}>Horário</Label>
+                                <Input type="time" value={String(exam.exam_time || "").slice(0, 5)} onChange={e => updateExam(exam.id, 'exam_time', e.target.value)} className={CAMPO} />
                               </div>
                             </>
                           )}
 
-                          {/* Pagination always visible if procedure selected */}
-                          {exam.procedure_name && (
-                            <div className="flex items-center gap-2">
-                              <Button type="button" onClick={() => setCurrentVagasMonth(subMonths(currentVagasMonth, 1))} variant="ghost" className="h-12 w-12 p-0 rounded-xl bg-white border border-slate-300 shadow-sm">
-                                <ChevronRight className="h-4 w-4 rotate-180 text-slate-400" />
-                              </Button>
-                              <div className="text-xs font-bold capitalize text-slate-700 bg-white border border-slate-300 px-4 h-12 flex items-center rounded-xl shadow-sm min-w-[130px] justify-center">
-                                {format(currentVagasMonth, 'MMM yyyy', { locale: ptBR })}
-                              </div>
-                              <Button type="button" onClick={() => setCurrentVagasMonth(addMonths(currentVagasMonth, 1))} variant="ghost" className="h-12 w-12 p-0 rounded-xl bg-white border border-slate-300 shadow-sm">
-                                <ChevronRight className="h-4 w-4 text-slate-400" />
-                              </Button>
-                            </div>
-                          )}
                         </div>
                       </div>
 
-                      {/* Slot Table - Only if procedure selected but slot NOT confirmed */}
+                      {/* Vagas: só quando há procedimento e a vaga ainda não foi escolhida */}
                       {!exam.isSlotSelected && exam.procedure_name && (
-                        <div className="space-y-3 animate-in fade-in slide-in-from-top-4 duration-500 pl-4 border-l-4 border-teal-500/20">
-                          <div className="flex items-center justify-between px-2">
-                            <Label className="text-xs font-bold text-teal-700 flex items-center gap-2">
-                              <CalendarDays className="h-4 w-4" /> Escolha a data — {exam.procedure_name}
-                            </Label>
-                            {isLoadingSlots && <Loader2 className="h-4 w-4 animate-spin text-teal-500" />}
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-sm font-semibold text-foreground flex items-center gap-2 min-w-0">
+                              <CalendarDays aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" /> Escolha a data: {exam.procedure_name}
+                            </p>
+                            <div className="flex items-center gap-2">
+                            {isLoadingSlots && <Loader2 aria-label="Carregando vagas" className="h-4 w-4 animate-spin text-muted-foreground" />}
+                            <div className="flex items-center gap-1">
+                              <Button type="button" aria-label="Mês anterior" onClick={() => setCurrentVagasMonth(subMonths(currentVagasMonth, 1))} variant="outline" className="h-10 w-10 p-0">
+                                <ChevronRight className="h-4 w-4 rotate-180" />
+                              </Button>
+                              <div className="text-sm font-medium capitalize text-foreground px-2 h-10 flex items-center min-w-[100px] justify-center tabular-nums">
+                                {format(currentVagasMonth, 'MMM yyyy', { locale: ptBR })}
+                              </div>
+                              <Button type="button" aria-label="Próximo mês" onClick={() => setCurrentVagasMonth(addMonths(currentVagasMonth, 1))} variant="outline" className="h-10 w-10 p-0">
+                                <ChevronRight className="h-4 w-4" />
+                              </Button>
+                            </div>
+                            </div>
                           </div>
-                          
-                          <div className="max-h-[420px] overflow-y-auto grid sm:grid-cols-2 gap-3 pr-1">
-                            {slotsWithBalances.length === 0 ? (
-                              <div className="sm:col-span-2 bg-white border border-dashed border-slate-300 rounded-2xl py-12 text-center text-sm font-semibold text-slate-400">
+
+                          <div className="max-h-[420px] overflow-y-auto grid grid-cols-2 md:grid-cols-4 gap-2 p-1">
+                            {isLoadingSlots ? (
+                              [0, 1, 2, 3].map(i => <Skeleton key={i} className="h-24 rounded-xl" />)
+                            ) : erroVagas ? (
+                              <div role="alert" className="col-span-full rounded-xl border border-red-200 bg-red-50 py-6 text-center text-sm text-red-800">
+                                Não foi possível carregar as vagas.
+                                <Button type="button" variant="outline" size="sm" onClick={fetchSlotsWithBalances} className="ml-3">Tentar de novo</Button>
+                              </div>
+                            ) : slotsWithBalances.length === 0 ? (
+                              <div className="col-span-full border border-dashed rounded-xl py-8 text-center text-sm text-muted-foreground">
                                 Nenhuma vaga configurada para este período.
                               </div>
                             ) : (
                               slotsWithBalances.map((s, i) => {
                                 const esgotado = s.balance <= 0
                                 const pct = s.total > 0 ? Math.min(100, Math.round((s.occupied / s.total) * 100)) : 100
+                                const quase = !esgotado && pct >= 80
                                 return (
                                   <button key={i} type="button" disabled={esgotado}
                                     onClick={() => { updateExam(exam.id, 'exam_date', s.dateStr); updateExam(exam.id, 'isSlotSelected', true) }}
-                                    className={cn("group text-left flex items-center gap-4 p-4 rounded-2xl border transition-all", esgotado ? "bg-slate-50 border-slate-200 opacity-60 cursor-not-allowed" : "bg-white border-slate-200 hover:border-teal-400 hover:shadow-md hover:-translate-y-0.5")}>
-                                    <div className={cn("h-14 w-14 rounded-xl grid place-items-center shrink-0 leading-none text-center", esgotado ? "bg-slate-200 text-slate-500" : "bg-teal-50 text-teal-700 group-hover:bg-teal-600 group-hover:text-white transition-colors")}>
-                                      <span><b className="block text-xl font-bold">{format(s.date, "dd")}</b><span className="block text-[10px] font-bold uppercase mt-0.5">{format(s.date, "MMM", { locale: ptBR })}</span></span>
-                                    </div>
-                                    <div className="flex-1 min-w-0">
-                                      <p className="text-sm font-bold text-slate-800 capitalize">{format(s.date, "EEEE", { locale: ptBR })}</p>
-                                      <div className="mt-2 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className={cn("h-full rounded-full", esgotado ? "bg-rose-400" : pct >= 80 ? "bg-amber-400" : "bg-teal-500")} style={{ width: `${pct}%` }} /></div>
-                                      <p className={cn("text-xs font-bold mt-1.5", esgotado ? "text-rose-600" : "text-slate-500")}>
-                                        {esgotado ? "Esgotado" : <><span className="text-teal-700">{s.balance}</span> {s.balance === 1 ? "vaga livre" : "vagas livres"} <span className="text-slate-400 font-semibold">de {s.total}</span></>}
-                                      </p>
-                                    </div>
-                                    {!esgotado && <ChevronRight className="h-5 w-5 text-slate-300 group-hover:text-teal-500 shrink-0" />}
+                                    className={cn("min-w-0 text-left flex flex-col gap-2 p-3 rounded-xl border transition-colors duration-150", FOCO, esgotado ? "bg-muted cursor-not-allowed" : "bg-card hover:border-primary hover:bg-brand-soft")}>
+                                    <span className="flex items-baseline gap-1.5">
+                                      <b className="text-2xl font-semibold tabular-nums leading-none text-foreground">{format(s.date, "dd")}</b>
+                                      <span className="text-xs text-muted-foreground truncate">{format(s.date, "MMM", { locale: ptBR })} · {format(s.date, "EEE", { locale: ptBR })}</span>
+                                    </span>
+                                    <span className="block h-1.5 rounded-full bg-muted overflow-hidden"><span className={cn("block h-full rounded-full", esgotado ? "bg-destructive" : quase ? "bg-amber-500" : "bg-chart")} style={{ width: `${pct}%` }} /></span>
+                                    <span className={cn("text-xs flex items-center gap-1", esgotado ? "text-destructive font-semibold" : quase ? "text-amber-800 font-semibold" : "text-muted-foreground")}>
+                                      {(esgotado || quase) && <AlertCircle aria-hidden className="h-3 w-3 shrink-0" />}
+                                      {esgotado ? "Esgotado" : <span><b className="tabular-nums">{s.balance}</b> {s.balance === 1 ? "livre" : "livres"} de {s.total}</span>}
+                                    </span>
                                   </button>
                                 )
                               })
@@ -1076,124 +1133,105 @@ export default function AgendamentoTab() {
                     </div>
                   ))}
 
-                  <Button 
-                    type="button" 
-                    onClick={addExam} 
-                    className="w-full h-12 border border-dashed border-slate-300 hover:border-teal-400 text-slate-500 hover:text-teal-600 bg-slate-50 hover:bg-teal-50 rounded-xl font-black uppercase text-[10px] tracking-widest transition-all gap-2"
-                  >
-                    <PlusCircle className="h-4 w-4" /> Adicionar Outro Exame
+                  <Button type="button" onClick={addExam} variant="outline" className="w-full h-10 border-dashed gap-2">
+                    <PlusCircle className="h-4 w-4" /> Adicionar outro exame
                   </Button>
-                </div>
               </div>
+            </Secao>
 
-              <div className="sticky bottom-0 -mx-6 lg:-mx-8 -mb-6 lg:-mb-8 px-6 lg:px-8 py-4 bg-white/95 backdrop-blur border-t border-slate-200 rounded-b-3xl flex justify-end z-10">
-                <Button type="submit" disabled={isSubmitting} className="h-14 px-10 w-full sm:w-auto bg-teal-500 hover:bg-teal-600 text-white rounded-xl font-bold text-sm shadow-sm shadow-teal-500/25 gap-2 group">
-                  {isSubmitting ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5 group-hover:scale-110 transition-transform" />}
-                  Confirmar Agendamento
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-
-        {/* HOLO MODELS SIDE */}
-        <div className="xl:col-span-4 flex flex-col gap-6">
-          {/* LISTA DE AGENDADOS - RELOCATED TO SIDEBAR */}
-          <div className="bg-white rounded-3xl border border-slate-200/70 shadow-sm overflow-hidden sticky top-4">
-            <div className="p-5 bg-gradient-to-br from-slate-800 to-slate-700 text-white">
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="text-lg font-bold flex items-center gap-2.5"><ClipboardList className="h-5 w-5 text-teal-300" /> Agenda do dia</h3>
-                <span className="px-2.5 py-1 rounded-full bg-white/15 text-xs font-bold tabular-nums">{groupedAppointments.length} {groupedAppointments.length === 1 ? "paciente" : "pacientes"}</span>
-              </div>
-              <div className="mt-4 flex items-center gap-2">
-                <button type="button" aria-label="Dia anterior" onClick={() => setSelectedAgendadoDate(format(addDays(parseISO(selectedAgendadoDate), -1), "yyyy-MM-dd"))} className="h-10 w-10 rounded-xl bg-white/10 hover:bg-white/20 grid place-items-center"><ChevronRight className="h-4 w-4 rotate-180" /></button>
-                <label className="relative flex-1 h-10 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center gap-2 cursor-pointer transition-colors">
-                  <CalendarDays className="h-4 w-4 text-teal-300" />
-                  <span className="text-sm font-bold tabular-nums">{(() => { try { return format(parseISO(selectedAgendadoDate), "dd/MM/yyyy") } catch { return "--/--/----" } })()}</span>
-                  <input type="date" value={selectedAgendadoDate} onChange={e => e.target.value && setSelectedAgendadoDate(e.target.value)} onClick={e => (e.currentTarget as any).showPicker?.()} aria-label="Escolher data" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                </label>
-                <button type="button" aria-label="Próximo dia" onClick={() => setSelectedAgendadoDate(format(addDays(parseISO(selectedAgendadoDate), 1), "yyyy-MM-dd"))} className="h-10 w-10 rounded-xl bg-white/10 hover:bg-white/20 grid place-items-center"><ChevronRight className="h-4 w-4" /></button>
-              </div>
-              <p className="mt-2 text-xs font-medium text-white/60 lowercase first-letter:uppercase text-center">{(() => { try { return format(parseISO(selectedAgendadoDate), "EEEE, dd 'de' MMMM", { locale: ptBR }) } catch { return "" } })()}</p>
-            </div>
-
-            <div className="p-4 space-y-3">
-              <div className="relative group">
-                <Input value={appointmentSearch} onChange={e => setAppointmentSearch(e.target.value)} className="bg-slate-50 border-slate-200 rounded-xl h-11 w-full pl-10 text-sm font-semibold text-slate-700 focus:bg-white focus:border-teal-400" placeholder="Localizar paciente…" />
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-teal-500" />
-              </div>
-
-              <div className="flex flex-col gap-3 max-h-[900px] overflow-y-auto pr-1 no-scrollbar">
-                {groupedAppointments.length === 0 ? (
-                  <div className="py-12 text-center">
-                    <CalendarDays className="h-9 w-9 text-slate-300 mx-auto" />
-                    <p className="text-sm font-bold text-slate-500 mt-2">Nenhum agendamento</p>
-                    <p className="text-xs text-slate-400 mt-0.5">para esta data</p>
-                  </div>
-                ) : (
-                  groupedAppointments.map(group => (
-                    <div key={group.id} className="bg-white hover:bg-slate-50 border border-slate-200 rounded-2xl p-4 transition-colors">
-                      <div className="flex items-start justify-between gap-3">
-                        <p className="text-sm font-bold text-slate-800 uppercase leading-tight" title={group.patient_name}>{group.patient_name}</p>
-                        <span className="shrink-0 inline-flex items-center gap-1 text-xs font-bold bg-orange-50 text-orange-600 border border-orange-100 px-2 py-0.5 rounded-lg tabular-nums"><Clock className="h-3 w-3" />{String(group.exam_time || "").slice(0, 5)}</span>
-                      </div>
-                      <div className="mt-3 flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-                        {group.all_procedures.map((p: any) => (
-                          <span key={p.id} className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase text-teal-700 bg-teal-50 border border-teal-100 rounded-lg px-2 py-1">
-                            {p.procedure_name}{p.exam_time && String(p.exam_time).slice(0, 5) !== String(group.exam_time || "").slice(0, 5) ? <span className="text-teal-500/70 font-semibold">· {String(p.exam_time).slice(0, 5)}</span> : null}
-                          </span>
-                        ))}
-                      </div>
-                      <div className="flex items-center justify-end gap-1 pt-3 mt-3 border-t border-slate-100">
-                        <Button size="sm" variant="ghost" onClick={() => printAppointment(group)} className="h-8 px-2.5 rounded-lg text-xs font-bold text-slate-500 hover:bg-teal-50 hover:text-teal-700 gap-1.5"><Printer className="h-3.5 w-3.5" /> Imprimir</Button>
-                        <Button size="sm" variant="ghost"
-                          onClick={async () => {
-                            if (group.all_procedures.length > 1) {
-                              if (await confirmar(`Deseja cancelar TODOS os exames de ${group.patient_name}?`)) {
-                                group.all_procedures.forEach((p: any) => cancelAppointment(p.id, group.patient_name))
-                              }
-                            } else {
-                              cancelAppointment(group.id, group.patient_name)
-                            }
-                          }}
-                          className="h-8 px-2.5 rounded-lg text-xs font-bold text-slate-500 hover:bg-rose-50 hover:text-rose-600 gap-1.5"><Trash2 className="h-3.5 w-3.5" /> Cancelar</Button>
-                      </div>
-                    </div>
-                  ))
+            <PainelLateral
+              className="xl:static xl:max-h-none [&>div:first-child]:bg-brand-soft [&>div:first-child]:rounded-t-3xl"
+              icon={ICONES.formulario}
+              titulo="Resumo"
+              detalhe="Confira antes de confirmar"
+              rodape={
+                <BotaoOcupado type="submit" ocupado={isSubmitting} textoOcupado="Agendando..." className="h-11 w-full gap-2">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Confirmar agendamento
+                </BotaoOcupado>
+              }
+            >
+              <div>
+                <p className="text-xs text-muted-foreground">Paciente</p>
+                <p className="text-base font-semibold text-foreground break-words">{formData.patient_name || "Não informado"}</p>
+                {(formData.cpf || formData.municipio) && (
+                  <p className="text-xs text-muted-foreground">{[formData.cpf, formData.municipio].filter(Boolean).join(" · ")}</p>
                 )}
               </div>
+              <ul className="divide-y border-t">
+                {exams.map((exam, idx) => (
+                  <li key={exam.id} className="py-2.5">
+                    <p className="text-sm font-semibold text-foreground">{exam.procedure_name || `Exame ${idx + 1}: sem procedimento`}</p>
+                    <p className="text-xs text-muted-foreground tabular-nums">
+                      {exam.isSlotSelected && exam.exam_date
+                        ? [exam.exam_type, format(parseISO(exam.exam_date), "dd/MM/yyyy"), String(exam.exam_time || "").slice(0, 5)].filter(Boolean).join(" · ")
+                        : "Vaga ainda não escolhida"}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </PainelLateral>
+        </form>
+
+      {/* AGENDA DO DIA: lista compacta ao lado do formulário */}
+        <Cartao icon={ICONES.agenda} titulo="Agenda do dia" className="col-span-12 xl:col-span-4"
+          detalhe={`${groupedAppointments.length} ${groupedAppointments.length === 1 ? "paciente" : "pacientes"}`}
+          filtros={<div className="w-full space-y-3">
+            <div className="w-full">
+              <div className="flex items-center gap-2">
+                <button type="button" aria-label="Dia anterior" onClick={() => setSelectedAgendadoDate(format(addDays(parseISO(selectedAgendadoDate), -1), "yyyy-MM-dd"))} className={BOTAO_ICONE}><ChevronRight aria-hidden className="h-4 w-4 rotate-180" /></button>
+                <label className="relative flex-1 h-10 rounded-full border border-input flex items-center justify-center gap-2 cursor-pointer hover:bg-muted focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2">
+                  <CalendarDays aria-hidden className="h-4 w-4 text-muted-foreground" />
+                  <span className="text-sm font-semibold tabular-nums">{(() => { try { return format(parseISO(selectedAgendadoDate), "dd/MM/yyyy") } catch { return "--/--/----" } })()}</span>
+                  <input type="date" value={selectedAgendadoDate} onChange={e => e.target.value && setSelectedAgendadoDate(e.target.value)} onClick={e => (e.currentTarget as any).showPicker?.()} aria-label="Escolher data" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                </label>
+                <button type="button" aria-label="Próximo dia" onClick={() => setSelectedAgendadoDate(format(addDays(parseISO(selectedAgendadoDate), 1), "yyyy-MM-dd"))} className={BOTAO_ICONE}><ChevronRight aria-hidden className="h-4 w-4" /></button>
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground lowercase first-letter:uppercase text-center">{(() => { try { return format(parseISO(selectedAgendadoDate), "EEEE, dd 'de' MMMM", { locale: ptBR }) } catch { return "" } })()}</p>
             </div>
-          </div>
-        </div>
-      </div>
-
-
-
-      <style jsx>{`
-        @keyframes scan {
-          0% { top: 10%; opacity: 0; }
-          10% { opacity: 1; }
-          90% { opacity: 1; }
-          100% { top: 90%; opacity: 0; }
-        }
-        .animate-scan {
-          animation: scan 3s linear infinite;
-        }
-      `}</style>
+            <div className="w-full">
+              <div className="relative">
+                <Input aria-label="Localizar paciente" value={appointmentSearch} onChange={e => setAppointmentSearch(e.target.value)} className={cn(CAMPO, "pl-10 rounded-full")} placeholder="Localizar paciente…" />
+                <Search aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              </div>
+            </div>
+          </div>}>
+          <Listagem<any>
+            className={cn(LISTA_NO_CARTAO, "@max-2xl:[&_tbody_tr]:flex @max-2xl:[&_tbody_tr]:items-center @max-2xl:[&_tbody_tr]:gap-2 @max-2xl:[&_tbody_tr]:px-3 @max-2xl:[&_tbody_tr]:py-2 [&_tbody_td:first-child]:flex-1 [&_tbody_td:first-child>div>span]:hidden [&_tbody_td:last-child_button]:h-8 [&_tbody_td:last-child_button]:w-8 @2xl:[&_tbody_td]:py-2")}
+            alturaMaxima={null}
+            rotulo="Agenda do dia"
+            itens={groupedAppointments}
+            chave={g => chavePessoa(g)}
+            nome={g => g.patient_name}
+            meta={g => (
+              <>
+                <b className="font-semibold text-foreground">{String(g.exam_time || "").slice(0, 5)}</b>
+                {" · "}
+                {g.all_procedures.map((p: any) => p.exam_time && String(p.exam_time).slice(0, 5) !== String(g.exam_time || "").slice(0, 5) ? `${p.procedure_name} (${String(p.exam_time).slice(0, 5)})` : p.procedure_name).join(", ")}
+              </>
+            )}
+            acoes={g => [
+              { rotulo: "Imprimir", icon: Printer, onClick: () => printAppointment(g) },
+              { rotulo: "Cancelar agendamento", icon: Trash2, perigo: true, onClick: () => cancelGroup(g), ocupado: cancelando === chavePessoa(g), desabilitado: !!cancelando },
+            ]}
+            destaque={destaque}
+            porPagina={15}
+            chaveFiltro={`${selectedAgendadoDate}|${appointmentSearch}`}
+            carregando={agendaCarregando}
+            erro={agendaErro}
+            onTentarNovamente={() => loadDateAppointments(selectedAgendadoDate)}
+            vazio={{
+              icon: ICONES.data,
+              titulo: "Nenhum agendamento",
+              dica: "para esta data",
+              filtros: appointmentSearch ? [`Busca: ${appointmentSearch}`] : [],
+              acao: appointmentSearch ? { rotulo: "Limpar busca", onClick: () => setAppointmentSearch("") } : undefined,
+            }}
+          />
+        </Cartao>
+      </Grade>
 
       <ExamManagerModal isOpen={isManagerOpen} onOpenChange={setIsManagerOpen} onUpdate={loadConfig} />
-    </div>
-  )
-}
-
-function TituloSecao({ n, titulo, detalhe }: { n: number; titulo: string; detalhe?: string }) {
-  return (
-    <div className="flex items-center gap-3">
-      <span className="h-7 w-7 rounded-full bg-teal-600 text-white grid place-items-center text-xs font-bold shrink-0">{n}</span>
-      <div className="min-w-0">
-        <h3 className="text-sm font-bold text-slate-800 leading-tight">{titulo}</h3>
-        {detalhe && <p className="text-[11px] text-slate-400 font-medium">{detalhe}</p>}
-      </div>
     </div>
   )
 }

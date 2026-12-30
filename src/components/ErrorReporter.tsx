@@ -96,22 +96,25 @@ export default function ErrorReporter({ error, reset }: ReporterProps) {
 
   /* ─ global-error UI ─ */
   return (
-    <html>
+    <html lang="pt-BR">
       <body className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
         <div className="max-w-md w-full text-center space-y-6">
           <div className="space-y-2">
             <h1 className="text-2xl font-bold text-destructive">
-              Something went wrong!
+              Algo deu errado
             </h1>
             <p className="text-muted-foreground">
-              An unexpected error occurred. Please try again fixing with Orchids
+              Ocorreu um erro inesperado. Tente novamente; se continuar, avise o suporte.
             </p>
           </div>
+          <button type="button" onClick={() => (reset ? reset() : window.location.reload())} className="h-10 px-6 rounded-full bg-primary text-primary-foreground text-sm font-semibold">
+            Tentar novamente
+          </button>
           <div className="space-y-2">
             {process.env.NODE_ENV === "development" && (
               <details className="mt-4 text-left">
                 <summary className="cursor-pointer text-sm text-muted-foreground hover:text-foreground">
-                  Error details
+                  Detalhes do erro
                 </summary>
                 <pre className="mt-2 text-xs bg-muted p-2 rounded overflow-auto">
                   {error.message}

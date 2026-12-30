@@ -13,7 +13,9 @@ import { Switch } from "@/components/ui/switch"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { AlertCircle, Home, CheckCircle, Plus, ChevronsUpDown } from "lucide-react"
+import { AlertCircle, Home, CheckCircle, Plus, ChevronsUpDown, Check } from "lucide-react"
+import { Secao } from "@/components/central-dashboards/ui"
+import { Selo, ICONES } from "@/components/pagina"
 import { calculateAge } from "@/lib/utils"
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover"
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from "@/components/ui/command"
@@ -156,9 +158,12 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-5xl max-h-[90dvh] overflow-y-auto bg-card rounded-2xl">
         <DialogHeader>
-          <DialogTitle className="text-xl font-bold text-primary">Editar Paciente</DialogTitle>
+          <DialogTitle className="flex items-center gap-3 text-xl font-semibold">
+            <Selo icon={ICONES.editar} />
+            Editar Paciente
+          </DialogTitle>
         </DialogHeader>
 
         {error && (
@@ -169,21 +174,23 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
         )}
 
         {success && (
-          <Alert className="border-green-500 bg-green-50 text-green-700">
-            <CheckCircle className="h-4 w-4 text-green-500" />
-            <AlertDescription className="text-green-700">{success}</AlertDescription>
+          <Alert role="status" className="border-emerald-200 bg-emerald-50 text-emerald-800">
+            <CheckCircle aria-hidden className="h-4 w-4" />
+            <AlertDescription className="text-emerald-800">{success}</AlertDescription>
           </Alert>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4 pt-4">
-          <div className="grid grid-cols-2 gap-4">
-            <div className="col-span-2 space-y-2">
+        <form onSubmit={handleSubmit} className="grid grid-cols-12 gap-4 items-start">
+          <div className="col-span-12 lg:col-span-8 min-w-0 space-y-4">
+            <Secao icon={ICONES.paciente} titulo="Identificação">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div className="sm:col-span-2 xl:col-span-3 space-y-2">
               <Label htmlFor="paciente">Nome do Paciente</Label>
               <Input
                 id="paciente"
                 value={formData.paciente}
                 onChange={(e) => handleChange("paciente", e.target.value.toUpperCase())}
-                className="font-medium uppercase"
+                className="h-10 border-input font-medium"
               />
             </div>
 
@@ -193,13 +200,13 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
                 id="prontuario"
                 value={formData.prontuario}
                 onChange={(e) => handleChange("prontuario", e.target.value.toUpperCase())}
-                className="font-mono"
+                className="h-10 border-input font-mono"
               />
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="cpf">CPF</Label>
-              <Input
+              <Input className="h-10 border-input"
                 id="cpf"
                 value={formData.cpf || ""}
                 onChange={(e) => handleChange("cpf", formatCPF(e.target.value))}
@@ -210,7 +217,7 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
 
             <div className="space-y-2">
               <Label htmlFor="telefone">Telefone</Label>
-              <Input
+              <Input className="h-10 border-input"
                 id="telefone"
                 value={formData.telefone || ""}
                 onChange={(e) => handleChange("telefone", formatPhone(e.target.value))}
@@ -219,9 +226,14 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
               />
             </div>
 
+            </div>
+            </Secao>
+
+            <Secao icon={ICONES.data} titulo="Internação">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
             <div className="space-y-2">
               <Label htmlFor="data">Data de Internação</Label>
-              <Input
+              <Input className="h-10 border-input"
                 id="data"
                 value={formData.data}
                 onChange={(e) => handleChange("data", e.target.value)}
@@ -231,14 +243,14 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
 
             <div className="space-y-2">
               <Label htmlFor="horario">Horário</Label>
-              <Input id="horario" value={formData.horario} onChange={(e) => handleChange("horario", e.target.value)} />
+              <Input className="h-10 border-input" id="horario" value={formData.horario} onChange={(e) => handleChange("horario", e.target.value)} />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Estado</Label>
                 <Select value={formData.estado} onValueChange={(v) => handleChange("estado", v)}>
-                  <SelectTrigger className="font-medium">
+                  <SelectTrigger className="h-10 data-[size=default]:h-10 w-full border-input font-medium">
                     <SelectValue placeholder="Selecione o estado" />
                   </SelectTrigger>
                   <SelectContent className="max-h-60">
@@ -259,7 +271,7 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
                       variant="outline"
                       role="combobox"
                       aria-expanded={openCity}
-                      className="w-full justify-between font-medium bg-transparent"
+                      className="h-10 w-full justify-between font-medium border-input bg-transparent"
                       disabled={!formData.estado}
                     >
                       {formData.cidadeOrigem || "Buscar município..."}
@@ -303,7 +315,7 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
             <div className="space-y-2">
               <Label htmlFor="destino">Destino</Label>
               <Select value={formData.destino} onValueChange={(value) => handleChange("destino", value)}>
-                <SelectTrigger>
+                <SelectTrigger className="h-10 data-[size=default]:h-10 w-full border-input">
                   <SelectValue placeholder="Selecione o destino">
                     {formData.destino || "Selecione o destino"}
                   </SelectValue>
@@ -320,21 +332,26 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
 
             <div className="space-y-2">
               <Label htmlFor="leito">Leito</Label>
-              <Input
+              <Input className="h-10 border-input"
                 id="leito"
                 value={formData.leito}
                 onChange={(e) => handleChange("leito", e.target.value.toUpperCase())}
               />
             </div>
 
+            </div>
+            </Secao>
+
+            <Secao icon={ICONES.documento} titulo="Documentos">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
             <div className="space-y-2">
               <Label htmlFor="sus">Cartão SUS</Label>
-              <Input id="sus" value={formData.sus} onChange={(e) => handleChange("sus", e.target.value)} />
+              <Input className="h-10 border-input" id="sus" value={formData.sus} onChange={(e) => handleChange("sus", e.target.value)} />
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="dataNascimento">Data de Nascimento</Label>
-              <Input
+              <Input className="h-10 border-input"
                 id="dataNascimento"
                 value={formData.dataNascimento}
                 onChange={(e) => handleChange("dataNascimento", e.target.value)}
@@ -349,14 +366,19 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
                 value={formData.idade}
                 readOnly
                 placeholder="Calculada automaticamente"
-                className="bg-muted/50 cursor-not-allowed"
+                className="h-10 border-input bg-muted/50 cursor-not-allowed"
               />
             </div>
 
-            <div className="col-span-2 p-4 rounded-xl bg-muted/50 border space-y-3">
+            </div>
+            </Secao>
+
+            <Secao icon={ICONES.procedencia} titulo="Atendimento">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div className="sm:col-span-2 xl:col-span-3 p-4 rounded-lg bg-muted/50 border space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Home className="h-4 w-4 text-primary" />
+                  <Home className="h-4 w-4 text-muted-foreground" />
                   <Label htmlFor="isResidenciaEdit" className="font-medium">
                     Paciente vem de RESIDÊNCIA?
                   </Label>
@@ -382,7 +404,7 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
                         variant="outline"
                         role="combobox"
                         aria-expanded={openProcedencia}
-                        className="w-full justify-between font-normal bg-transparent"
+                        className="h-10 w-full justify-between font-normal border-input bg-transparent"
                       >
                         {formData.procedencia || "Selecione a unidade..."}
                         <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
@@ -433,7 +455,7 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
                                   variant="ghost"
                                   size="sm"
                                   onClick={() => setShowAddProcedencia(true)}
-                                  className="w-full gap-2 text-primary"
+                                  className="w-full gap-2"
                                 >
                                   <Plus className="h-4 w-4" />
                                   Adicionar Nova Unidade
@@ -450,7 +472,7 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
                             Nome da Nova Unidade
                           </Label>
                           <div className="flex gap-2">
-                            <Input
+                            <Input className="h-10 border-input"
                               id="newProcedenciaEdit"
                               value={newProcedenciaName}
                               onChange={(e) => setNewProcedenciaName(e.target.value.toUpperCase())}
@@ -467,9 +489,10 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
                               type="button"
                               size="sm"
                               onClick={handleAddProcedencia}
+                              aria-label="Salvar unidade"
                               disabled={!newProcedenciaName.trim()}
                             >
-                              {/* Check icon goes here */}
+                              <Check aria-hidden className="h-4 w-4" />
                             </Button>
                             <Button
                               type="button"
@@ -494,7 +517,7 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
             <div className="space-y-2">
               <Label htmlFor="medico">Médico</Label>
               <Select value={formData.medico} onValueChange={(value) => handleChange("medico", value)}>
-                <SelectTrigger>
+                <SelectTrigger className="h-10 data-[size=default]:h-10 w-full border-input">
                   <SelectValue placeholder="Selecione o médico">{formData.medico || "Selecione o médico"}</SelectValue>
                 </SelectTrigger>
 <SelectContent className="max-h-60">
@@ -511,7 +534,7 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
             <div className="space-y-2">
               <Label htmlFor="recepcionista">Recepcionista</Label>
               <Select value={formData.recepcionista} onValueChange={(value) => handleChange("recepcionista", value)}>
-                <SelectTrigger>
+                <SelectTrigger className="h-10 data-[size=default]:h-10 w-full border-input">
                   <SelectValue placeholder="Selecione a recepcionista">
                     {formData.recepcionista || "Selecione a recepcionista"}
                   </SelectValue>
@@ -526,17 +549,29 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
               </Select>
             </div>
 
-            <div className="col-span-2 space-y-2">
+            <div className="sm:col-span-2 xl:col-span-3 space-y-2">
               <Label htmlFor="procedimento">Procedimento</Label>
-              <Input
+              <Input className="h-10 border-input"
                 id="procedimento"
                 value={formData.procedimento}
                 onChange={(e) => handleChange("procedimento", e.target.value.toUpperCase())}
               />
             </div>
+            </div>
+            </Secao>
           </div>
 
-          <DialogFooter className="gap-2">
+          <aside aria-label="Resumo" className="col-span-12 lg:col-span-4 lg:sticky lg:top-0 min-w-0 space-y-3 rounded-2xl border bg-muted/40 p-4">
+            <h3 className="text-base font-semibold text-foreground">Resumo</h3>
+            <dl className="space-y-2 text-sm">
+                  <div><dt className="text-xs text-muted-foreground">Paciente</dt><dd className="font-medium text-foreground break-words">{formData.paciente || "-"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Prontuário</dt><dd className="font-medium text-foreground break-words">{formData.prontuario || "-"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Entrada</dt><dd className="font-medium text-foreground break-words">{`${formData.data} ${formData.horario}`.trim() || "-"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Leito</dt><dd className="font-medium text-foreground break-words">{formData.leito || "-"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Destino</dt><dd className="font-medium text-foreground break-words">{formData.destino || "-"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Médico</dt><dd className="font-medium text-foreground break-words">{formData.medico || "-"}</dd></div>
+                </dl>
+          <DialogFooter className="gap-2 flex-col-reverse sm:flex-col-reverse">
             <Button type="button" variant="outline" onClick={onClose}>
               Cancelar
             </Button>
@@ -544,6 +579,7 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
               {isSubmitting ? "Salvando..." : "Salvar Alterações"}
             </Button>
           </DialogFooter>
+          </aside>
         </form>
       </DialogContent>
     </Dialog>

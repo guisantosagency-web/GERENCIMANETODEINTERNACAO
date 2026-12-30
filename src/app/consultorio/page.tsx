@@ -6,9 +6,7 @@ import { createBrowserClient } from "@supabase/ssr"
 import { format, differenceInYears, differenceInMinutes, parseISO } from "date-fns"
 import { ptBR } from "date-fns/locale"
 import {
-  Stethoscope, Loader2, LogOut, Play, Volume2, UserMinus, CheckCircle2,
-  RotateCcw, Users, UserRound, RefreshCw, ChevronDown, ChevronUp, ArrowLeftRight,
-  Clock, Zap, Timer, FolderOpen, Calendar, FlaskConical, Activity,
+  Loader2, LogOut, Play, Volume2, UserMinus, CheckCircle2, RotateCcw, UserRound, ChevronDown, ChevronUp, ArrowLeftRight, Clock, Zap, Timer, FolderOpen,
 } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { BoasVindas } from "@/components/boas-vindas"
@@ -16,6 +14,10 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { consultorioDoUsuario, ehPrioridade, ordenarFila } from "@/lib/consultorio"
 import { cn } from "@/lib/utils"
 import { ehPacienteTeste } from "@/lib/paciente-teste"
+import { Bloco, Grade, ICONES, Selo } from "@/components/pagina"
+import { FaixaStatus, rolarPara } from "@/components/central-dashboards/painel-internacoes"
+import { BotaoOcupado, Listagem, SeloStatus, useDestaque } from "@/components/listagem"
+import { Skeleton } from "@/components/ui/skeleton"
 
 import { avisar, confirmar } from "@/lib/feedback"
 // ============================================================
@@ -78,51 +80,60 @@ function duracao(min: number | null) {
 }
 // Verde até 20 min, amarelo até 40, vermelho depois
 function corEspera(min: number | null) {
-  if (min === null) return "bg-slate-100 text-slate-500 border-slate-200"
-  if (min >= 40) return "bg-rose-50 text-rose-700 border-rose-200"
-  if (min >= 20) return "bg-amber-50 text-amber-700 border-amber-200"
-  return "bg-emerald-50 text-emerald-700 border-emerald-200"
+  if (min === null) return "bg-muted text-muted-foreground"
+  if (min >= 40) return "bg-red-50 text-red-800 border-red-200"
+  if (min >= 20) return "bg-amber-50 text-amber-800 border-amber-200"
+  return "bg-emerald-50 text-emerald-800 border-emerald-200"
 }
 
 function hora(iso: string | null) {
   return iso ? format(new Date(iso), "HH:mm") : "--:--"
 }
 
-function SeletorMedico({ medicos, onEscolher }: { medicos: any[]; onEscolher: (m: any) => void }) {
+function SeletorMedico({ medicos, onEscolher, erro, onTentarNovamente }: { medicos: Medico[]; onEscolher: (m: Medico) => void; erro: boolean; onTentarNovamente: () => void }) {
   const [busca, setBusca] = useState("")
   const sem = (t: string) => (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
   const lista = medicos.filter(m => sem(`${m.name} ${m.specialty || ""}`).includes(sem(busca)))
   return (
-    <main className="mx-auto w-full max-w-[1500px] px-4 sm:px-8 py-6">
-      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-5">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-800">Qual profissional está acessando esta conta?</h2>
-          <p className="text-sm text-slate-500 mt-1">Os pacientes confirmados pela recepção para você aparecem em seguida. <b className="text-slate-600">{medicos.length}</b> profissionais.</p>
-        </div>
-        <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar por nome ou especialidade…" autoFocus
-          className="h-12 w-full md:w-96 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium outline-none focus:border-teal-400 focus:ring-4 focus:ring-teal-100" />
-      </div>
-      {medicos.length === 0 ? (
-        <p className="text-center text-sm text-slate-400">Nenhum médico cadastrado.</p>
-      ) : lista.length === 0 ? (
-        <p className="text-center text-sm text-slate-400 py-10">Nenhum profissional encontrado para “{busca}”.</p>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3">
-          {lista.map(m => (
-            <button key={m.id} onClick={() => onEscolher(m)}
-              className="group flex items-center gap-3 p-3.5 bg-white rounded-2xl border border-slate-100 shadow-sm hover:border-teal-300 hover:shadow-md hover:-translate-y-0.5 transition-all text-left">
-              <div className="h-11 w-11 rounded-xl bg-teal-50 text-teal-600 group-hover:bg-teal-600 group-hover:text-white transition-colors flex items-center justify-center shrink-0">
-                <UserRound className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                {ehPlantonista(m) && <span className="inline-block mb-0.5 px-1.5 py-px rounded bg-amber-100 text-amber-700 text-[9px] font-bold tracking-wide">PLANTÃO · informar médico</span>}
-                <p className="font-bold text-slate-800 uppercase truncate text-sm">{m.name}</p>
-                <p className="text-[11px] font-semibold text-slate-400 uppercase truncate">{m.specialty || "Clínica geral"}</p>
-              </div>
-            </button>
-          ))}
-        </div>
-      )}
+    <main className="mx-auto w-full max-w-[1500px] p-4 lg:p-6">
+     <Grade>
+      <Bloco largura={4} className="md:col-span-12 xl:sticky xl:top-4">
+        <section className="rounded-3xl bg-primary text-primary-foreground p-6">
+          <Selo icon={ICONES.medico} className="h-12 w-12 rounded-2xl bg-white text-primary" />
+          <h2 className="mt-4 text-2xl font-semibold leading-tight">Qual profissional está acessando esta conta?</h2>
+          <p className="mt-2 text-sm text-white/85">Os pacientes confirmados pela recepção para você aparecem em seguida.</p>
+          <p className="mt-6 text-5xl font-semibold tabular-nums leading-none">{medicos.length}</p>
+          <p className="text-sm text-white/85">profissionais</p>
+        </section>
+      </Bloco>
+      <Bloco largura={8}>
+        <section className="rounded-3xl bg-card border border-border/60 p-3">
+          <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar por nome ou especialidade…" aria-label="Buscar profissional" autoFocus
+            className="h-11 w-full rounded-full border border-transparent bg-muted px-5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" />
+        </section>
+      <Listagem
+        rotulo="Profissionais"
+        tituloNome="Profissional"
+        ordenarPorNome
+        itens={lista}
+        chave={m => m.id}
+        nome={m => m.name}
+        colunas={[{ id: "esp", titulo: "Especialidade", valor: m => m.specialty || "Clínica geral", celula: m => m.specialty || "Clínica geral" }]}
+        status={m => (ehPlantonista(m) ? { rotulo: "Plantão: informar médico", tom: "atencao" } : null)}
+        onAbrir={onEscolher}
+        porPagina={20}
+        chaveFiltro={busca}
+        erro={erro}
+        onTentarNovamente={onTentarNovamente}
+        vazio={{
+          titulo: medicos.length === 0 ? "Nenhum médico cadastrado" : "Nenhum profissional encontrado",
+          icon: ICONES.medico,
+          filtros: busca.trim() ? [`Busca: ${busca}`] : [],
+          acao: busca ? { rotulo: "Limpar busca", onClick: () => setBusca("") } : undefined,
+        }}
+      />
+      </Bloco>
+     </Grade>
     </main>
   )
 }
@@ -132,48 +143,59 @@ function PlantonistaDialog({ base, medicos, onClose, onConfirmar }: { base: Medi
   const [outro, setOutro] = useState(false)
   const [nome, setNome] = useState("")
   const [esp, setEsp] = useState("")
-  useEffect(() => { if (base) { setBusca(""); setOutro(false); setNome(""); setEsp("") } }, [base])
+  const [tentou, setTentou] = useState(false)
+  useEffect(() => { if (base) { setBusca(""); setOutro(false); setNome(""); setEsp(""); setTentou(false) } }, [base])
   const sem = (t: string) => (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
   const lista = medicos.filter(m => sem(`${m.name} ${m.specialty || ""}`).includes(sem(busca)))
-  const campo = "h-12 w-full rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium outline-none focus:border-teal-400 focus:ring-4 focus:ring-teal-100"
+  const campo = "h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
   return (
     <Dialog open={!!base} onOpenChange={o => !o && onClose()}>
-      <DialogContent className="w-[95vw] sm:max-w-[1040px] p-0 overflow-hidden rounded-3xl bg-white border-slate-200">
-        <div className="px-8 py-6 bg-amber-50 border-b border-amber-100">
-          <DialogTitle className="text-2xl font-bold text-slate-800">Quem é o plantonista de hoje?</DialogTitle>
-          <DialogDescription className="text-sm font-medium text-slate-500 mt-1">Informe o médico e a especialidade para ficar registrado quem está atendendo no plantão.</DialogDescription>
+      <DialogContent className="w-[95vw] sm:max-w-[1040px] max-h-[calc(100vh-2rem)] overflow-y-auto p-0 gap-0 rounded-xl bg-card">
+        <div className="px-4 sm:px-5 py-4 pr-12 border-b">
+          <DialogTitle className="text-base font-semibold text-foreground">Quem é o plantonista de hoje?</DialogTitle>
+          <DialogDescription className="text-sm text-muted-foreground mt-1">Informe o médico e a especialidade para ficar registrado quem está atendendo no plantão.</DialogDescription>
         </div>
-        <div className="p-8 space-y-5">
+        <div className="p-4 sm:p-5 space-y-4">
           {!outro ? (
             <>
               <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar na lista de médicos…" autoFocus className={campo} />
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[52vh] overflow-y-auto pr-1">
-                {lista.map(m => (
-                  <button key={m.id} onClick={() => base && onConfirmar(base, { nome: m.name, especialidade: m.specialty || "" })}
-                    className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-100 bg-slate-50 hover:bg-white hover:border-teal-300 hover:shadow-sm transition text-left">
-                    <span className="h-10 w-10 rounded-xl bg-teal-50 text-teal-600 grid place-items-center shrink-0"><UserRound className="h-5 w-5" /></span>
-                    <span className="min-w-0"><b className="block text-sm text-slate-800 uppercase truncate">{m.name}</b><span className="block text-[11px] font-semibold text-slate-400 uppercase truncate">{m.specialty || "Clínica geral"}</span></span>
-                  </button>
-                ))}
-                {lista.length === 0 && <p className="sm:col-span-2 text-center text-sm text-slate-400 py-6">Ninguém encontrado na lista.</p>}
-              </div>
-              <button onClick={() => setOutro(true)} className="group w-full h-16 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-base font-bold shadow-lg shadow-amber-500/30 hover:from-amber-600 hover:to-orange-600 hover:-translate-y-0.5 transition-all flex items-center justify-center gap-3 ring-4 ring-amber-100">
-                <span className="h-9 w-9 rounded-xl bg-white/25 grid place-items-center"><UserRound className="h-5 w-5" /></span>
+              <Listagem
+                rotulo="Médicos para o plantão"
+                tituloNome="Médico"
+                itens={lista}
+                chave={m => m.id}
+                nome={m => m.name}
+                colunas={[{ id: "esp", titulo: "Especialidade", celula: m => m.specialty || "Clínica geral" }]}
+                onAbrir={m => base && onConfirmar(base, { nome: m.name, especialidade: m.specialty || "" })}
+                porPagina={8}
+                chaveFiltro={busca}
+                alturaMaxima="44vh"
+                vazio={{ titulo: "Ninguém encontrado na lista", filtros: busca.trim() ? [`Busca: ${busca}`] : [], acao: busca ? { rotulo: "Limpar busca", onClick: () => setBusca("") } : undefined }}
+              />
+              <button onClick={() => setOutro(true)} className="w-full min-h-11 px-3 py-2 rounded-lg border border-amber-600 bg-amber-50 text-amber-900 text-sm font-semibold hover:bg-amber-100 transition-colors flex items-center justify-center gap-2 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+                <UserRound aria-hidden className="h-4 w-4 shrink-0" />
                 O plantonista não está na lista? Clique aqui e informe nome e especialidade
-                <ArrowLeftRight className="h-5 w-5 opacity-80 group-hover:translate-x-1 transition-transform rotate-0" />
+                <ArrowLeftRight className="h-4 w-4 shrink-0" />
               </button>
             </>
           ) : (
             <>
-              <label className="block"><span className="text-xs font-bold text-slate-500">Nome do médico *</span>
-                <input value={nome} onChange={e => setNome(e.target.value.toUpperCase())} placeholder="Ex.: DR JOÃO SILVA" autoFocus className={campo + " mt-1"} /></label>
-              <label className="block"><span className="text-xs font-bold text-slate-500">Especialidade *</span>
-                <input value={esp} onChange={e => setEsp(e.target.value.toUpperCase())} placeholder="Ex.: ORTOPEDIA E TRAUMATOLOGIA" className={campo + " mt-1"} /></label>
-              <div className="flex gap-3 pt-1">
-                <button onClick={() => setOutro(false)} className="h-12 px-5 rounded-xl border border-slate-200 text-sm font-bold text-slate-600 hover:bg-slate-50">Voltar à lista</button>
-                <button disabled={!nome.trim() || !esp.trim()} onClick={() => base && onConfirmar(base, { nome: nome.trim(), especialidade: esp.trim() })}
-                  className="flex-1 h-12 rounded-xl bg-teal-600 text-white text-sm font-bold hover:bg-teal-700 disabled:opacity-40 disabled:cursor-not-allowed">Confirmar plantonista</button>
-              </div>
+              <form noValidate className="space-y-4" onSubmit={e => {
+                e.preventDefault()
+                setTentou(true)
+                if (base && nome.trim() && esp.trim()) onConfirmar(base, { nome: nome.trim(), especialidade: esp.trim() })
+              }}>
+                <label className="block"><span className="text-sm font-medium text-foreground">Nome do médico *</span>
+                  <input value={nome} onChange={e => setNome(e.target.value.toUpperCase())} placeholder="Ex.: DR JOÃO SILVA" autoFocus required aria-invalid={tentou && !nome.trim()} className={cn(campo, "mt-1", tentou && !nome.trim() && "border-destructive")} />
+                  {tentou && !nome.trim() && <span role="alert" className="mt-1 block text-xs font-medium text-destructive">Informe o nome do médico.</span>}</label>
+                <label className="block"><span className="text-sm font-medium text-foreground">Especialidade *</span>
+                  <input value={esp} onChange={e => setEsp(e.target.value.toUpperCase())} placeholder="Ex.: ORTOPEDIA E TRAUMATOLOGIA" required aria-invalid={tentou && !esp.trim()} className={cn(campo, "mt-1", tentou && !esp.trim() && "border-destructive")} />
+                  {tentou && !esp.trim() && <span role="alert" className="mt-1 block text-xs font-medium text-destructive">Informe a especialidade.</span>}</label>
+                <div className="flex flex-wrap gap-3 pt-1">
+                  <button type="button" onClick={() => setOutro(false)} className="h-10 px-4 rounded-lg border border-input text-sm font-medium text-foreground hover:bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">Voltar à lista</button>
+                  <button type="submit" className="flex-1 h-10 px-3 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-brand-strong outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">Confirmar plantonista</button>
+                </div>
+              </form>
             </>
           )}
         </div>
@@ -200,6 +222,11 @@ export default function ConsultorioPage() {
   const [dossie, setDossie] = useState<Consulta | null>(null)
   const [pendentePlantao, setPendentePlantao] = useState<Medico | null>(null)
   const [boasVindas, setBoasVindas] = useState<Medico | null>(null)
+  const [erroMedicos, setErroMedicos] = useState(false)
+  const [filaCarregada, setFilaCarregada] = useState(false)
+  const [erroFila, setErroFila] = useState(false)
+  const [atualizando, setAtualizando] = useState(false)
+  const [destaque, destacar] = useDestaque()
   useEffect(() => {
     if (!boasVindas) return
     const t = setTimeout(() => setBoasVindas(null), 3600)
@@ -224,13 +251,17 @@ export default function ConsultorioPage() {
   }, [])
 
   // Lista de médicos
-  useEffect(() => {
-    if (!consultorio) return
-    supabase.from("doctors").select("id, name, specialty").order("name").then(({ data }) => {
+  const carregarMedicos = useCallback(() => {
+    supabase.from("doctors").select("id, name, specialty").order("name").then(({ data, error }) => {
       setMedicos(data || [])
+      setErroMedicos(!!error)
       setCarregando(false)
     })
-  }, [consultorio, supabase])
+  }, [supabase])
+
+  useEffect(() => {
+    if (consultorio) carregarMedicos()
+  }, [consultorio, carregarMedicos])
 
   const carregarFila = useCallback(async () => {
     if (!medico) return
@@ -243,8 +274,12 @@ export default function ConsultorioPage() {
       .not("arrival_time", "is", null)
     if (error) {
       console.error(error)
+      setErroFila(true)
+      setFilaCarregada(true)
       return
     }
+    setErroFila(false)
+    setFilaCarregada(true)
     setConsultas((data || []) as Consulta[])
   }, [medico, supabase])
 
@@ -258,6 +293,8 @@ export default function ConsultorioPage() {
   const escolherMedico = (m: Medico | null) => {
     setMedico(m)
     setConsultas([])
+    setFilaCarregada(false)
+    setErroFila(false)
     if (m) setBoasVindas(m)
     if (m) sessionStorage.setItem(MEDICO_KEY, JSON.stringify(m))
     else sessionStorage.removeItem(MEDICO_KEY)
@@ -293,9 +330,10 @@ export default function ConsultorioPage() {
   const vezDe = ultimaFoiPrioridade === null ? "prioridade" : ultimaFoiPrioridade ? "normal" : "prioridade"
 
   // ---------- Ações ----------
+  // `ocupado` guarda "acao:id": o giro aparece no botão certo e os demais ficam travados
   async function chamar(c: Consulta) {
-    if (!consultorio || !medico) return
-    setOcupado(c.id)
+    if (!consultorio || !medico || ocupado) return
+    setOcupado(`chamar:${c.id}`)
     try {
       // O painel da TV lê só estes campos. Encaixe é chamado como qualquer paciente:
       // não incluir nada sobre "encaixe" aqui.
@@ -308,7 +346,7 @@ export default function ConsultorioPage() {
       })
       if (errCham) {
         console.error(errCham)
-        avisar("Não foi possível enviar a chamada para o painel.")
+        avisar("Não foi possível enviar a chamada para o painel.", "erro")
         return
       }
       const { error } = await supabase.from("consultations").update({
@@ -320,17 +358,22 @@ export default function ConsultorioPage() {
       }).eq("id", c.id)
       if (error) {
         console.error(error)
-        avisar("A chamada foi para o painel, mas não foi possível atualizar o paciente.")
+        avisar("A chamada foi para o painel, mas não foi possível atualizar o paciente.", "erro")
       }
       await carregarFila()
+      if (!error) {
+        destacar(c.id)
+        avisar(`${c.patient_name} foi chamado(a) no painel.`, "sucesso")
+      }
     } finally {
       setOcupado(null)
     }
   }
 
-  async function mudarStatus(c: Consulta, campos: Record<string, unknown>, pergunta?: string) {
-    if (pergunta && !(await confirmar(pergunta))) return
-    setOcupado(c.id)
+  async function mudarStatus(c: Consulta, acao: string, campos: Record<string, unknown>, sucesso: string, pergunta?: string) {
+    if (ocupado) return
+    if (pergunta && !(await confirmar({ mensagem: pergunta, confirmarTexto: "Registrar falta", perigo: true }))) return
+    setOcupado(`${acao}:${c.id}`)
     try {
       const { error } = await supabase
         .from("consultations")
@@ -338,88 +381,111 @@ export default function ConsultorioPage() {
         .eq("id", c.id)
       if (error) {
         console.error(error)
-        avisar("Não foi possível atualizar o paciente.")
+        avisar("Não foi possível atualizar o paciente.", "erro")
       }
       await carregarFila()
+      if (!error) {
+        destacar(c.id)
+        avisar(sucesso, "sucesso")
+      }
     } finally {
       setOcupado(null)
     }
   }
 
   const faltou = (c: Consulta) =>
-    mudarStatus(c, { status: "Falta", destination: "Falta" }, `Confirmar que ${c.patient_name} foi chamado(a) e não compareceu?`)
-  const atendido = (c: Consulta) => mudarStatus(c, { status: "Atendido" })
-  const voltarParaFila = (c: Consulta) => mudarStatus(c, { status: "Presente", destination: null })
+    mudarStatus(c, "faltou", { status: "Falta", destination: "Falta" }, "Falta registrada.", `Confirmar que ${c.patient_name} foi chamado(a) e não compareceu?`)
+  const atendido = (c: Consulta) => mudarStatus(c, "atendido", { status: "Atendido" }, "Atendimento finalizado.")
+  const voltarParaFila = (c: Consulta) => mudarStatus(c, "voltar", { status: "Presente", destination: null }, "Paciente voltou para a fila.")
+
+  const atualizarFila = async () => {
+    setAtualizando(true)
+    try {
+      await carregarFila()
+    } finally {
+      setAtualizando(false)
+    }
+  }
 
   // ---------- Telas ----------
   if (!consultorio || carregando) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F4F7F9]">
-        <Loader2 className="h-10 w-10 animate-spin text-teal-500" />
+      <div role="status" className="min-h-screen bg-background p-4 lg:p-6">
+        <span className="sr-only">Carregando o consultório...</span>
+        <div aria-hidden className="mx-auto max-w-[1500px] space-y-4">
+          <Skeleton className="h-16 w-full rounded-3xl" />
+          <div className="grid gap-4 md:grid-cols-[5fr_7fr]">
+            <Skeleton className="h-56 rounded-3xl" />
+            <Skeleton className="h-56 rounded-3xl" />
+          </div>
+          <Skeleton className="h-80 w-full rounded-3xl" />
+        </div>
       </div>
     )
   }
 
+  const botaoTopo = "h-11 px-4 rounded-full border border-input bg-card text-sm font-medium text-foreground hover:bg-muted flex items-center gap-2 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
   const cabecalho = (
-    <header className="relative overflow-hidden bg-gradient-to-br from-[#06292a] via-teal-800 to-teal-600 text-white shadow-lg">
-      <div className="absolute inset-0 opacity-[0.07]" style={{ backgroundImage: "radial-gradient(#fff 1px, transparent 1px)", backgroundSize: "22px 22px" }} />
-      <div className="absolute -right-24 -top-32 h-72 w-72 rounded-full bg-emerald-300/20 blur-3xl" />
-      <div className="relative max-w-[1500px] mx-auto px-4 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <div className="flex items-center gap-5 min-w-0">
+    <header>
+      <div className="max-w-[1500px] mx-auto px-4 lg:px-6 pt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div className="flex items-center gap-4 min-w-0">
           <div className="flex items-center gap-3 shrink-0">
-            <div className="h-14 w-14 rounded-2xl bg-white/12 border border-white/20 grid place-items-center backdrop-blur-sm"><Stethoscope className="h-7 w-7" /></div>
+            <Selo icon={ICONES.consulta} className="bg-primary text-primary-foreground" />
             <div className="leading-tight">
-              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-200">HTO Caxias</p>
-              <h1 className="text-2xl font-bold uppercase tracking-tight">{consultorio}</h1>
+              <p className="text-xs text-muted-foreground">HTO Caxias</p>
+              <h1 className="text-3xl tracking-tight font-semibold text-foreground">{consultorio}</h1>
             </div>
           </div>
           {medico && (
             <>
-              <span className="hidden md:block h-12 w-px bg-white/20" />
-              <div className="hidden md:flex items-center gap-3 min-w-0">
-                <div className="h-11 w-11 rounded-full bg-white text-teal-700 grid place-items-center shrink-0 shadow-md"><UserRound className="h-5 w-5" /></div>
+              <div className="hidden md:flex items-center gap-3 min-w-0 rounded-full bg-card border border-border/60 p-1.5 pr-5">
+                <div className="h-10 w-10 rounded-full bg-muted text-secondary-foreground grid place-items-center shrink-0"><UserRound className="h-5 w-5" /></div>
                 <div className="min-w-0 leading-tight">
-                  {medico.plantao && <span className="inline-block mb-0.5 px-2 py-px rounded bg-amber-400 text-amber-950 text-[9px] font-bold tracking-widest">PLANTONISTA</span>}
-                  <p className="font-bold uppercase truncate">{nomeReal(medico)}</p>
-                  <p className="text-xs font-semibold text-teal-100 uppercase truncate">{espReal(medico) || "Clínica geral"}</p>
+                  {medico.plantao && <span className="inline-block mb-0.5 px-1.5 py-px rounded bg-amber-100 text-amber-800 text-xs font-medium">Plantonista</span>}
+                  <p className="text-sm font-semibold text-foreground truncate">{nomeReal(medico)}</p>
+                  <p className="text-xs text-muted-foreground truncate">{espReal(medico) || "Clínica geral"}</p>
                 </div>
               </div>
             </>
           )}
-          {!medico && <p className="hidden md:block text-sm text-teal-100 font-medium">Selecione o profissional</p>}
+          {!medico && <p className="hidden md:block text-sm text-muted-foreground">Selecione o profissional</p>}
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="hidden md:flex items-center gap-3 bg-white/10 border border-white/15 rounded-2xl px-4 py-2 backdrop-blur-sm">
-            <Clock className="h-5 w-5 text-teal-200" />
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden md:flex items-center gap-2 mr-2 rounded-full bg-card border border-border/60 px-4 py-1">
+            <Clock className="h-4 w-4 text-muted-foreground" />
             <div className="leading-tight text-right">
-              <p className="text-2xl font-bold tabular-nums">{format(agora, "HH:mm")}</p>
-              <p className="text-[11px] text-teal-100 font-semibold capitalize">{format(agora, "EEEE, dd 'de' MMMM", { locale: ptBR })}</p>
+              <p className="text-xl font-semibold tabular-nums text-foreground">{format(agora, "HH:mm")}</p>
+              <p className="text-xs text-muted-foreground capitalize">{format(agora, "EEEE, dd 'de' MMMM", { locale: ptBR })}</p>
             </div>
           </div>
           {medico && (
-            <button onClick={() => escolherMedico(null)} className="h-12 px-4 rounded-xl bg-white/12 hover:bg-white/22 border border-white/20 text-sm font-bold flex items-center gap-2 transition-colors">
+            <button onClick={() => escolherMedico(null)} aria-label="Trocar profissional" className={botaoTopo}>
               <ArrowLeftRight className="h-4 w-4" /> <span className="hidden sm:inline">Trocar profissional</span>
             </button>
           )}
-          <button onClick={sair} className="h-12 px-4 rounded-xl bg-white/12 hover:bg-rose-500 border border-white/20 text-sm font-bold flex items-center gap-2 transition-colors">
+          <button onClick={sair} aria-label="Sair" className={botaoTopo}>
             <LogOut className="h-4 w-4" /> <span className="hidden sm:inline">Sair</span>
           </button>
         </div>
+        {medico && (
+          <p className="md:hidden w-full text-sm font-semibold text-foreground">
+            {nomeReal(medico)}{medico.plantao ? " (plantonista)" : ""}
+          </p>
+        )}
       </div>
-      <div className="h-1 bg-gradient-to-r from-emerald-300 via-teal-300 to-emerald-300 opacity-70" />
     </header>
   )
 
   // 1. Seleção do profissional
   if (!medico) {
     return (
-      <div className="min-h-screen bg-[#F4F7F9]">
+      <div className="min-h-screen bg-background">
         {boasVindas && <BoasVindas nome={nomeReal(boasVindas)} detalhe={espReal(boasVindas)} selo={boasVindas.plantao ? "PLANTONISTA DE HOJE" : undefined}
           onFechar={() => setBoasVindas(null)} rodape="Abrindo sua fila… toque para continuar"
           mensagem={<>Tenha um ótimo trabalho no <b>HTO Caxias</b>.<br />É um prazer contar com você no atendimento de excelência aos nossos pacientes.</>} />}
         {cabecalho}
-        <SeletorMedico medicos={medicos} onEscolher={(m: Medico) => (ehPlantonista(m) ? setPendentePlantao(m) : escolherMedico(m))} />
+        <SeletorMedico medicos={medicos} erro={erroMedicos} onTentarNovamente={carregarMedicos} onEscolher={(m: Medico) => (ehPlantonista(m) ? setPendentePlantao(m) : escolherMedico(m))} />
         <PlantonistaDialog base={pendentePlantao} medicos={medicos.filter(m => !ehPlantonista(m))} onClose={() => setPendentePlantao(null)}
           onConfirmar={(m, p) => { setPendentePlantao(null); escolherMedico({ ...m, plantao: p }) }} />
       </div>
@@ -428,118 +494,154 @@ export default function ConsultorioPage() {
 
   // 2. Fila do médico
   return (
-    <div className="min-h-screen bg-[#F4F7F9] pb-16">
+    <div className="min-h-screen bg-background pb-10">
       {boasVindas && <BoasVindas nome={nomeReal(boasVindas)} detalhe={espReal(boasVindas)} selo={boasVindas.plantao ? "PLANTONISTA DE HOJE" : undefined}
           onFechar={() => setBoasVindas(null)} rodape="Abrindo sua fila… toque para continuar"
           mensagem={<>Tenha um ótimo trabalho no <b>HTO Caxias</b>.<br />É um prazer contar com você no atendimento de excelência aos nossos pacientes.</>} />}
       {cabecalho}
-      <main className="max-w-[1500px] mx-auto px-4 lg:px-8 py-6 space-y-6">
-        {/* Resumo */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-          {[
-            { label: "Aguardando", valor: aguardandoReais.length, icon: Users, cor: "bg-orange-50 text-orange-600 border-orange-100" },
-            { label: "Prioridades", valor: aguardandoReais.filter(c => ehPrioridade(c.priority)).length, icon: Zap, cor: "bg-rose-50 text-rose-600 border-rose-100" },
-            { label: "Em atendimento", valor: emAtendimento.filter(c => !ehPacienteTeste(c.patient_name, c.cpf)).length, icon: Activity, cor: "bg-blue-50 text-blue-600 border-blue-100" },
-            { label: "Finalizados", valor: finalizados.filter(c => !ehPacienteTeste(c.patient_name, c.cpf)).length, icon: CheckCircle2, cor: "bg-emerald-50 text-emerald-600 border-emerald-100" },
-            { label: "Espera média", valor: esperaMedia === null ? "--" : duracao(esperaMedia), icon: Timer, cor: "bg-slate-100 text-slate-600 border-slate-200" },
-          ].map(k => (
-            <div key={k.label} className="bg-white rounded-2xl p-4 border border-slate-200/70 shadow-sm flex items-center gap-3">
-              <span className={cn("h-11 w-11 rounded-xl border grid place-items-center shrink-0", k.cor)}><k.icon className="h-5 w-5" /></span>
-              <div>
-                <p className="text-2xl font-bold text-slate-800 tabular-nums leading-none">{k.valor}</p>
-                <p className="text-xs font-semibold text-slate-500 mt-1">{k.label}</p>
-              </div>
-            </div>
-          ))}
-        </div>
+      <main className="max-w-[1500px] mx-auto p-4 lg:p-6 space-y-4">
+        <Grade className="items-stretch">
+          {aguardando[0] && (
+            <Bloco largura={5}>
+              <section aria-label="Próximo paciente" className="h-full rounded-3xl bg-primary text-primary-foreground p-6 flex flex-col gap-3">
+                <p className="flex items-center gap-2 text-sm font-medium text-white/85"><ICONES.chamar aria-hidden className="h-4 w-4" /> Próximo da fila</p>
+                <p className="text-3xl font-semibold break-words leading-tight">{aguardando[0].patient_name}</p>
+                <p className="text-sm text-white/85">
+                  {aguardando[0].tipo_consulta || "Primeira consulta"} · {ehPrioridade(aguardando[0].priority) ? aguardando[0].priority : "Normal"} · chegou às {hora(aguardando[0].arrival_time)}
+                </p>
+                <button onClick={() => chamar(aguardando[0])} disabled={!!ocupado} aria-busy={ocupado === `chamar:${aguardando[0].id}`}
+                  className="mt-auto w-full h-14 rounded-full bg-white text-primary text-base font-semibold inline-flex items-center justify-between gap-2 pl-6 pr-2 disabled:opacity-60 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+                  {ocupado === `chamar:${aguardando[0].id}` ? "Chamando..." : "Chamar paciente"}
+                  <span aria-hidden className="h-10 w-10 grid place-items-center rounded-full bg-primary text-primary-foreground">
+                    {ocupado === `chamar:${aguardando[0].id}` ? <Loader2 className="h-5 w-5 animate-spin" /> : <ICONES.avancar className="h-5 w-5" />}
+                  </span>
+                </button>
+              </section>
+            </Bloco>
+          )}
+          <Bloco largura={aguardando[0] ? 7 : 12} className="[&>section]:h-full">
+            <FaixaStatus rotulo="Resumo da fila" grade="grid-cols-2 sm:grid-cols-3" primeiro="col-span-2" itens={[
+              { titulo: "Aguardando", valor: aguardandoReais.length, icon: ICONES.fila, onAbrir: rolarPara("fila-aguardando"), rotuloAcao: "Ver a fila" },
+              { titulo: "Prioridades", valor: aguardandoReais.filter(c => ehPrioridade(c.priority)).length, icon: Zap },
+              { titulo: "Em atendimento", valor: emAtendimento.filter(c => !ehPacienteTeste(c.patient_name, c.cpf)).length, icon: ICONES.atividade },
+              { titulo: "Finalizados", valor: finalizados.filter(c => !ehPacienteTeste(c.patient_name, c.cpf)).length, icon: ICONES.concluido },
+              { titulo: "Espera média", valor: esperaMedia === null ? "--" : duracao(esperaMedia), icon: ICONES.horario },
+            ]} />
+          </Bloco>
+        </Grade>
 
-        <div className="grid xl:grid-cols-[minmax(0,1fr)_420px] gap-6 items-start">
-          <div className="space-y-8">
+        <Grade>
+          <Bloco largura={8}>
         {/* Aguardando */}
-        <section className="space-y-3">
-          <div className="flex items-center gap-3">
-            <TituloSecao texto="Aguardando chamada" cor="bg-orange-500" />
-            <button onClick={carregarFila} title="Atualizar" className="ml-auto p-2 rounded-xl text-slate-400 hover:text-teal-600 hover:bg-white">
-              <RefreshCw className="h-4 w-4" />
-            </button>
-          </div>
-          {aguardando.length > 1 && aguardando.some(c => ehPrioridade(c.priority)) && aguardando.some(c => !ehPrioridade(c.priority)) && (
-            <p className="text-xs font-semibold text-slate-500 bg-white border border-slate-200/70 rounded-xl px-4 py-2.5 inline-flex items-center gap-2">
-              <Zap className="h-4 w-4 text-orange-500" />
-              A fila alterna prioridade e normal. Agora é a vez de <b className="text-slate-700">{vezDe === "prioridade" ? "um paciente prioritário" : "um paciente normal"}</b>.
+        <section id="fila-aguardando" className="space-y-3 scroll-mt-4">
+          <div className="rounded-3xl bg-card border border-border/60 p-4 flex flex-wrap items-center gap-3">
+            <div className="min-w-0 flex-1 basis-56">
+              <h3 className="text-base font-semibold text-foreground">Aguardando chamada</h3>
+          {aguardando.length > 1 && aguardando.some(c => ehPrioridade(c.priority)) && aguardando.some(c => !ehPrioridade(c.priority)) ? (
+            <p className="text-sm text-secondary-foreground flex items-start gap-2">
+              <Zap className="h-4 w-4 mt-0.5 shrink-0 text-amber-600" />
+              <span>A fila alterna prioridade e normal. Agora é a vez de <b className="text-foreground">{vezDe === "prioridade" ? "um paciente prioritário" : "um paciente normal"}</b>.</span>
             </p>
-          )}
-          {aguardando.length === 0 ? (
-            <div className="bg-white rounded-2xl py-16 text-center border border-slate-100 shadow-sm">
-              <Users className="h-10 w-10 text-slate-300 mx-auto" />
-              <p className="text-sm font-bold text-slate-500 mt-3">Nenhum paciente aguardando</p>
-              <p className="text-xs text-slate-400 mt-1">Quando a recepção confirmar a chegada, o paciente aparece aqui.</p>
-            </div>
           ) : (
-            aguardando.map((c, i) => (
-              <LinhaPaciente key={c.id} c={c} agora={agora} posicao={i + 1} destaque={i === 0 ? "proximo" : undefined} onDossie={() => setDossie(c)}>
-                <BotaoAcao onClick={() => chamar(c)} disabled={ocupado === c.id} cor="teal" titulo="Chamar no painel">
-                  {ocupado === c.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} Chamar paciente
-                </BotaoAcao>
-              </LinhaPaciente>
-            ))
+            <p className="text-sm text-muted-foreground">Fila de hoje, na ordem de chamada.</p>
           )}
+            </div>
+          <BotaoOcupado variant="outline" onClick={atualizarFila} ocupado={atualizando} textoOcupado="Atualizando..." className="h-10 rounded-full">
+            <ICONES.atualizar className="h-4 w-4" /> Atualizar
+          </BotaoOcupado>
+          </div>
+          <Listagem
+            rotulo="Pacientes aguardando chamada"
+            itens={aguardando}
+            chave={p => p.id}
+            nome={p => p.patient_name}
+            meta={p => <MetaPaciente c={p} posicao={aguardando.indexOf(p) + 1} />}
+            colunas={[{ id: "espera", titulo: "Espera", celula: p => <Tempo c={p} agora={agora} /> }]}
+            status={situacaoPrioridade}
+            selecionado={aguardando[0]?.id}
+            destaque={destaque}
+            acoesExtras={p => (
+              <>
+                <BotaoHistorico onClick={() => setDossie(p)} />
+                <BotaoAcao onClick={() => chamar(p)} disabled={!!ocupado} ocupado={ocupado === `chamar:${p.id}`} cor={p.id === aguardando[0]?.id ? "cinza" : "primario"} titulo="Chamar no painel" icone={Play}>
+                  Chamar paciente
+                </BotaoAcao>
+              </>
+            )}
+            carregando={!filaCarregada}
+            erro={erroFila}
+            onTentarNovamente={atualizarFila}
+            alturaMaxima={null}
+            vazio={{ titulo: "Nenhum paciente aguardando", dica: "Quando a recepção confirmar a chegada, o paciente aparece aqui.", icon: ICONES.fila }}
+          />
         </section>
 
-          </div>
-          <aside className="space-y-8 xl:sticky xl:top-4">
+          </Bloco>
+          <Bloco largura={4} className="md:col-span-12 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto">
         {/* Em atendimento */}
         {(
           <section className="space-y-3">
-            <TituloSecao texto="Chamados / em atendimento" cor="bg-blue-500" />
-            {emAtendimento.length === 0 && (
-              <div className="bg-white rounded-2xl border border-dashed border-slate-200 py-10 text-center">
-                <Activity className="h-8 w-8 text-slate-300 mx-auto" />
-                <p className="text-sm font-bold text-slate-500 mt-2">Nenhum paciente em atendimento</p>
-                <p className="text-xs text-slate-400 mt-1 px-6">Quem você chamar no painel aparece aqui.</p>
-              </div>
-            )}
-            {emAtendimento.map(c => (
-              <LinhaPaciente key={c.id} c={c} agora={agora} compacto destaque="azul" onDossie={() => setDossie(c)}>
-                <BotaoAcao onClick={() => chamar(c)} disabled={ocupado === c.id} cor="teal-claro" titulo="Chamar de novo no painel">
-                  {ocupado === c.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Volume2 className="h-4 w-4" />} Rechamar
-                </BotaoAcao>
-                <BotaoAcao onClick={() => atendido(c)} disabled={ocupado === c.id} cor="verde" titulo="Paciente atendido">
-                  <CheckCircle2 className="h-4 w-4" /> Atendido
-                </BotaoAcao>
-                <BotaoAcao onClick={() => faltou(c)} disabled={ocupado === c.id} cor="vermelho" titulo="Foi chamado e não compareceu">
-                  <UserMinus className="h-4 w-4" /> Faltou
-                </BotaoAcao>
-              </LinhaPaciente>
-            ))}
+            <TituloSecao texto="Chamados / em atendimento" />
+            <Listagem
+              rotulo="Pacientes chamados ou em atendimento"
+              itens={emAtendimento}
+              chave={p => p.id}
+              nome={p => p.patient_name}
+              meta={p => <MetaPaciente c={p} />}
+              colunas={[{ id: "tempo", titulo: "Em atendimento", celula: p => <Tempo c={p} agora={agora} /> }]}
+              status={situacaoPrioridade}
+              destaque={destaque}
+              acoesExtras={p => (
+                <>
+                  <BotaoHistorico onClick={() => setDossie(p)} />
+                  <BotaoAcao onClick={() => chamar(p)} disabled={!!ocupado} ocupado={ocupado === `chamar:${p.id}`} cor="cinza" titulo="Chamar de novo no painel" icone={Volume2}>Rechamar</BotaoAcao>
+                  <BotaoAcao onClick={() => atendido(p)} disabled={!!ocupado} ocupado={ocupado === `atendido:${p.id}`} cor="verde" titulo="Paciente atendido" icone={CheckCircle2}>Atendido</BotaoAcao>
+                  <BotaoAcao onClick={() => faltou(p)} disabled={!!ocupado} ocupado={ocupado === `faltou:${p.id}`} cor="vermelho" titulo="Foi chamado e não compareceu" icone={UserMinus}>Faltou</BotaoAcao>
+                </>
+              )}
+              carregando={!filaCarregada}
+              erro={erroFila}
+              onTentarNovamente={atualizarFila}
+              alturaMaxima={null}
+              vazio={{ titulo: "Nenhum paciente em atendimento", dica: "Quem você chamar no painel aparece aqui.", icon: ICONES.atividade }}
+            />
           </section>
         )}
 
         {/* Finalizados */}
         {(
           <section className="space-y-3">
-            <button onClick={() => finalizados.length > 0 && setVerFinalizados(v => !v)} className="w-full flex items-center gap-3 text-left">
-              <TituloSecao texto={`Finalizados hoje (${finalizados.length})`} cor="bg-emerald-500" />
-              {finalizados.length === 0 ? null : verFinalizados ? <ChevronUp className="h-4 w-4 text-slate-400" /> : <ChevronDown className="h-4 w-4 text-slate-400" />}
+            <button onClick={() => finalizados.length > 0 && setVerFinalizados(v => !v)} aria-expanded={verFinalizados} className="w-full flex items-center gap-3 text-left rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+              <TituloSecao texto={`Finalizados hoje (${finalizados.length})`} />
+              {finalizados.length === 0 ? null : verFinalizados ? <ChevronUp className="h-4 w-4 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 text-muted-foreground" />}
             </button>
-            {finalizados.length === 0 && <p className="text-xs text-slate-400 bg-white rounded-2xl border border-dashed border-slate-200 py-6 text-center">Nenhum atendimento finalizado hoje.</p>}
-            {verFinalizados && finalizados.map(c => (
-              <LinhaPaciente key={c.id} c={c} agora={agora} compacto apagado onDossie={() => setDossie(c)}>
-                <span className={cn(
-                  "px-3 py-1.5 rounded-full text-xs font-bold border",
-                  c.status === "Falta" ? "bg-rose-50 text-rose-600 border-rose-100" : "bg-emerald-50 text-emerald-600 border-emerald-100",
-                )}>
-                  {c.status === "Falta" ? "Faltou" : c.status}
-                </span>
-                <BotaoAcao onClick={() => voltarParaFila(c)} disabled={ocupado === c.id} cor="cinza" titulo="Voltar para a fila">
-                  <RotateCcw className="h-4 w-4" />
-                </BotaoAcao>
-              </LinhaPaciente>
-            ))}
+            {(finalizados.length === 0 || verFinalizados) && (
+              <Listagem
+                rotulo="Pacientes finalizados hoje"
+                itens={finalizados}
+                chave={p => p.id}
+                nome={p => p.patient_name}
+                meta={p => <MetaPaciente c={p} />}
+                status={p => ({ rotulo: p.status === "Falta" ? "Faltou" : p.status, tom: p.status === "Falta" ? "perigo" : "sucesso" })}
+                destaque={destaque}
+                acoesExtras={p => (
+                  <>
+                    <BotaoHistorico onClick={() => setDossie(p)} />
+                    <BotaoAcao onClick={() => voltarParaFila(p)} disabled={!!ocupado} ocupado={ocupado === `voltar:${p.id}`} cor="cinza" titulo="Voltar para a fila" icone={RotateCcw}>Voltar para a fila</BotaoAcao>
+                  </>
+                )}
+                porPagina={10}
+                carregando={!filaCarregada}
+                erro={erroFila}
+                onTentarNovamente={atualizarFila}
+                alturaMaxima={null}
+                vazio={{ titulo: "Nenhum atendimento finalizado hoje", icon: ICONES.concluido }}
+              />
+            )}
           </section>
         )}
-          </aside>
-        </div>
+          </Bloco>
+        </Grade>
       </main>
       <DossieLateral consulta={dossie} onClose={() => setDossie(null)} supabase={supabase} />
     </div>
@@ -548,82 +650,51 @@ export default function ConsultorioPage() {
 
 // ---------- Componentes ----------
 
-function TituloSecao({ texto, cor }: { texto: string; cor: string }) {
+function TituloSecao({ texto }: { texto: string }) {
   return (
     <div className="flex items-center gap-3 flex-1">
-      <span className={cn("h-2 w-2 rounded-full", cor)} />
-      <h3 className="text-sm font-bold text-slate-600">{texto}</h3>
-      <div className="h-px flex-1 bg-slate-200" />
+      <h3 className="text-base font-semibold text-foreground">{texto}</h3>
+      <div className="h-px flex-1 bg-border" />
     </div>
   )
 }
 
-function LinhaPaciente({
-  c, posicao, destaque, apagado, agora, onDossie, compacto, children,
-}: {
-  c: Consulta
-  posicao?: number
-  destaque?: "proximo" | "azul"
-  apagado?: boolean
-  agora: Date
-  onDossie: () => void
-  compacto?: boolean
-  children: React.ReactNode
-}) {
-  const prio = ehPrioridade(c.priority)
+const situacaoPrioridade = (c: Consulta) =>
+  ehPrioridade(c.priority) ? { rotulo: c.priority || "Prioridade", tom: "atencao" as const } : { rotulo: "Normal", tom: "neutro" as const }
+
+// Dados secundários da linha: posição, tipo, encaixe, horários e idade
+function MetaPaciente({ c, posicao }: { c: Consulta; posicao?: number }) {
   const anos = idade(c.birth_date)
-  const retorno = c.tipo_consulta === "Retorno"
-  const emAtend = c.status === "Em Atendimento"
-  const espera = c.status === "Presente" ? minutosDesde(c.arrival_time, agora) : null
-  const noConsultorio = emAtend ? minutosDesde(c.called_at, agora) : null
   return (
-    <div className={cn(
-      "bg-white rounded-2xl border shadow-sm p-4 md:p-5 flex flex-col gap-4", !compacto && "md:flex-row md:items-center",
-      destaque === "proximo" ? "border-teal-300 ring-4 ring-teal-100" : destaque === "azul" ? "border-blue-300 ring-4 ring-blue-50" : "border-slate-200/70",
-      prio && !apagado && !emAtend && "border-l-4 border-l-orange-400",
-      apagado && "opacity-60",
-    )}>
-      <div className="flex items-center gap-4 flex-1 min-w-0">
-        {posicao !== undefined && (
-          <div className={cn("h-11 w-11 rounded-xl grid place-items-center font-bold text-sm shrink-0", destaque === "proximo" ? "bg-teal-500 text-white" : "bg-slate-100 text-slate-500")}>
-            {posicao}º
-          </div>
-        )}
-        <div className="min-w-0">
-          <p className="font-bold text-slate-800 uppercase truncate">{c.patient_name}</p>
-          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-            <span className={cn("px-2.5 py-0.5 rounded-full text-[11px] font-bold border", retorno ? "bg-purple-50 text-purple-700 border-purple-200" : "bg-sky-50 text-sky-700 border-sky-200")}>
-              {c.tipo_consulta || "Primeira consulta"}
-            </span>
-            <span className={cn("px-2.5 py-0.5 rounded-full text-[11px] font-bold border inline-flex items-center gap-1", prio ? "bg-orange-50 text-orange-700 border-orange-200" : "bg-slate-50 text-slate-500 border-slate-200")}>
-              {prio && <Zap className="h-3 w-3" />}{prio ? c.priority : "Normal"}
-            </span>
-            {c.encaixe && <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold border bg-rose-50 text-rose-700 border-rose-200">Encaixe</span>}
-            {espera !== null && (
-              <span className={cn("px-2.5 py-0.5 rounded-full text-[11px] font-bold border inline-flex items-center gap-1 tabular-nums", corEspera(espera))}>
-                <Clock className="h-3 w-3" /> esperando {duracao(espera)}
-              </span>
-            )}
-            {noConsultorio !== null && (
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold border inline-flex items-center gap-1 tabular-nums bg-blue-50 text-blue-700 border-blue-200">
-                <Timer className="h-3 w-3" /> em atendimento há {duracao(noConsultorio)}
-              </span>
-            )}
-          </div>
-          <p className="text-xs font-medium text-slate-400 mt-1.5">
-            Chegou às {hora(c.arrival_time)}{anos !== null ? ` · ${anos} anos` : ""}
-            {c.called_at ? ` · chamado às ${hora(c.called_at)}${(c.call_count || 0) > 1 ? ` (${c.call_count}x)` : ""}` : ""}
-          </p>
-        </div>
-      </div>
-      <div className={cn("flex flex-wrap items-center gap-2", !compacto && "md:justify-end")}>
-        <BotaoAcao onClick={onDossie} cor="cinza" titulo="Ver histórico do paciente">
-          <FolderOpen className="h-4 w-4" /> Histórico
-        </BotaoAcao>
-        {children}
-      </div>
-    </div>
+    <>
+      <span className="flex flex-wrap items-center gap-1.5">
+        {posicao !== undefined && <b className="text-sm text-foreground">{posicao}º na fila</b>}
+        <span>{c.tipo_consulta || "Primeira consulta"}</span>
+        {c.encaixe && <SeloStatus rotulo="Encaixe" tom="perigo" className="py-0.5" />}
+      </span>
+      <span className="block">
+        Chegou às {hora(c.arrival_time)}{anos !== null ? ` · ${anos} anos` : ""}
+        {c.called_at ? ` · chamado às ${hora(c.called_at)}${(c.call_count || 0) > 1 ? ` (${c.call_count}x)` : ""}` : ""}
+      </span>
+    </>
   )
+}
+
+// Espera na fila ou duração do atendimento
+function Tempo({ c, agora }: { c: Consulta; agora: Date }) {
+  const emAtend = c.status === "Em Atendimento"
+  const min = minutosDesde(emAtend ? c.called_at : c.arrival_time, agora)
+  if (min === null) return <span className="text-muted-foreground">-</span>
+  const Icone = emAtend ? Timer : Clock
+  return (
+    <span className={cn("inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 rounded-md text-xs font-medium border tabular-nums", emAtend ? "bg-sky-50 text-sky-800 border-sky-200" : corEspera(min))}>
+      <Icone aria-hidden className="h-3 w-3" /> {duracao(min)}
+    </span>
+  )
+}
+
+function BotaoHistorico({ onClick }: { onClick: () => void }) {
+  return <BotaoAcao onClick={onClick} cor="cinza" titulo="Ver histórico do paciente" icone={FolderOpen}>Histórico</BotaoAcao>
 }
 
 // Histórico do paciente (consultas e exames anteriores), sem sair da fila
@@ -631,12 +702,17 @@ function DossieLateral({ consulta, onClose, supabase }: { consulta: Consulta | n
   const [consultas, setConsultas] = useState<any[]>([])
   const [exames, setExames] = useState<any[]>([])
   const [carregando, setCarregando] = useState(false)
+  const [erro, setErro] = useState(false)
+  const [tentativa, setTentativa] = useState(0)
 
   useEffect(() => {
     if (!consulta) return
     let vivo = true
     ;(async () => {
       setCarregando(true)
+      setErro(false)
+      setConsultas([])
+      setExames([])
       const cpf = consulta.cpf || ""
       let qc = supabase.from("consultations").select("*").order("date", { ascending: false }).limit(30)
       qc = cpf ? qc.eq("cpf", cpf) : qc.eq("patient_name", consulta.patient_name)
@@ -646,51 +722,71 @@ function DossieLateral({ consulta, onClose, supabase }: { consulta: Consulta | n
       if (!vivo) return
       setConsultas((c.data || []).filter((x: any) => x.id !== consulta.id))
       setExames(e.data || [])
+      setErro(!!(c.error || e.error))
       setCarregando(false)
     })()
     return () => { vivo = false }
-  }, [consulta, supabase])
+  }, [consulta, supabase, tentativa])
 
   const data = (d?: string) => { try { return d ? format(parseISO(d), "dd/MM/yyyy") : "--" } catch { return d || "--" } }
 
   return (
     <Sheet open={!!consulta} onOpenChange={o => !o && onClose()}>
-      <SheetContent side="right" className="w-[460px] sm:max-w-[520px] p-0 bg-slate-50 flex flex-col overflow-hidden">
-        <SheetHeader className="px-6 py-5 bg-white border-b border-slate-100 space-y-1">
-          <SheetTitle className="text-lg font-bold uppercase text-slate-800 leading-tight">{consulta?.patient_name}</SheetTitle>
-          <SheetDescription className="text-xs font-medium text-slate-400">Consultas e exames anteriores deste paciente</SheetDescription>
+      <SheetContent side="right" className="w-full sm:max-w-[520px] p-0 gap-0 bg-background flex flex-col overflow-hidden">
+        <SheetHeader className="px-4 sm:px-5 py-4 pr-12 bg-card border-b space-y-1">
+          <SheetTitle className="text-base font-semibold text-foreground leading-tight">{consulta?.patient_name}</SheetTitle>
+          <SheetDescription className="text-sm text-muted-foreground">Consultas e exames anteriores deste paciente</SheetDescription>
         </SheetHeader>
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          {carregando ? (
-            <div className="py-16 flex justify-center"><Loader2 className="h-7 w-7 animate-spin text-teal-500" /></div>
-          ) : (
-            <>
-              <section className="space-y-2">
-                <h3 className="text-sm font-bold text-slate-700 flex items-center gap-2"><Calendar className="h-4 w-4 text-teal-500" /> Consultas anteriores ({consultas.length})</h3>
-                {consultas.length === 0 ? <p className="text-sm text-slate-400 bg-white rounded-xl border border-slate-200/70 p-4">Nenhuma outra consulta registrada.</p> : consultas.map(x => (
-                  <div key={x.id} className="bg-white rounded-xl border border-slate-200/70 p-3.5 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-slate-800 tabular-nums">{data(x.date)}</p>
-                      <p className="text-xs text-slate-400 font-medium truncate">{x.tipo_consulta || "Primeira consulta"}{x.doctor_name ? ` · ${x.doctor_name}` : ""}</p>
-                    </div>
-                    <span className="shrink-0 px-2.5 py-0.5 rounded-full border text-[11px] font-bold bg-slate-50 text-slate-600 border-slate-200">{x.status}</span>
-                  </div>
-                ))}
-              </section>
-              <section className="space-y-2">
-                <h3 className="text-sm font-bold text-slate-700 flex items-center gap-2"><FlaskConical className="h-4 w-4 text-amber-500" /> Exames ({exames.length})</h3>
-                {exames.length === 0 ? <p className="text-sm text-slate-400 bg-white rounded-xl border border-slate-200/70 p-4">Nenhum exame registrado.</p> : exames.map(x => (
-                  <div key={x.id} className="bg-white rounded-xl border border-slate-200/70 p-3.5 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-slate-800 uppercase truncate">{x.procedure_name}</p>
-                      <p className="text-xs text-slate-400 font-medium tabular-nums">{data(x.exam_date)}{x.result_delivered ? " · resultado entregue" : ""}</p>
-                    </div>
-                    <span className="shrink-0 px-2.5 py-0.5 rounded-full border text-[11px] font-bold bg-slate-50 text-slate-600 border-slate-200 capitalize">{x.status}</span>
-                  </div>
-                ))}
-              </section>
-            </>
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+          {!carregando && !erro && (
+            <div className="grid grid-cols-2 gap-3">
+              {[{ r: "Consultas anteriores", v: consultas.length, i: ICONES.consulta }, { r: "Exames", v: exames.length, i: ICONES.exames }].map(k => (
+                <div key={k.r} className="rounded-2xl border bg-card shadow-xs p-4 space-y-2 min-w-0">
+                  <Selo icon={k.i} />
+                  <p className="text-[34px] font-semibold tabular-nums leading-none text-foreground">{k.v}</p>
+                  <p className="text-xs text-muted-foreground">{k.r}</p>
+                </div>
+              ))}
+            </div>
           )}
+          <section className="space-y-3">
+            <TituloSecao texto="Consultas anteriores" />
+            <Listagem
+              rotulo="Consultas anteriores"
+              tituloNome="Consulta"
+              itens={consultas}
+              chave={x => String(x.id)}
+              nome={x => x.tipo_consulta || "Primeira consulta"}
+              meta={x => `${data(x.date)}${x.doctor_name ? ` · ${x.doctor_name}` : ""}`}
+              status={x => (x.status ? { rotulo: x.status, tom: "neutro" } : null)}
+              porPagina={10}
+              chaveFiltro={consulta?.id}
+              carregando={carregando}
+              erro={erro}
+              onTentarNovamente={() => setTentativa(t => t + 1)}
+              alturaMaxima={null}
+              vazio={{ titulo: "Nenhuma outra consulta registrada", icon: ICONES.historico }}
+            />
+          </section>
+          <section className="space-y-3">
+            <TituloSecao texto="Exames" />
+            <Listagem
+              rotulo="Exames do paciente"
+              tituloNome="Exame"
+              itens={exames}
+              chave={x => String(x.id)}
+              nome={x => x.procedure_name || "Exame"}
+              meta={x => `${data(x.exam_date)}${x.result_delivered ? " · resultado entregue" : ""}`}
+              status={x => (x.status ? { rotulo: x.status.charAt(0).toUpperCase() + x.status.slice(1), tom: "neutro" } : null)}
+              porPagina={10}
+              chaveFiltro={consulta?.id}
+              carregando={carregando}
+              erro={erro}
+              onTentarNovamente={() => setTentativa(t => t + 1)}
+              alturaMaxima={null}
+              vazio={{ titulo: "Nenhum exame registrado", icon: ICONES.exames }}
+            />
+          </section>
         </div>
       </SheetContent>
     </Sheet>
@@ -698,32 +794,36 @@ function DossieLateral({ consulta, onClose, supabase }: { consulta: Consulta | n
 }
 
 const CORES_BOTAO = {
-  teal: "bg-teal-500 hover:bg-teal-600 text-white border-teal-500",
-  "teal-claro": "bg-teal-50 hover:bg-teal-500 hover:text-white text-teal-600 border-teal-100",
-  verde: "bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-500",
-  vermelho: "bg-rose-50 hover:bg-rose-500 hover:text-white text-rose-600 border-rose-100",
-  cinza: "bg-slate-100 hover:bg-slate-200 text-slate-500 border-slate-200",
+  primario: "bg-primary hover:bg-brand-strong text-primary-foreground border-primary",
+  verde: "bg-card hover:bg-emerald-50 text-emerald-800 border-emerald-600",
+  vermelho: "bg-card hover:bg-red-50 text-destructive border-destructive",
+  cinza: "bg-card hover:bg-muted text-foreground border-input",
 }
 
 function BotaoAcao({
-  onClick, disabled, cor, titulo, children,
+  onClick, disabled, ocupado, cor, titulo, icone: Icone, children,
 }: {
   onClick: () => void
   disabled?: boolean
+  ocupado?: boolean
   cor: keyof typeof CORES_BOTAO
   titulo: string
+  icone: React.ElementType
   children: React.ReactNode
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
       disabled={disabled}
+      aria-busy={ocupado}
       title={titulo}
       className={cn(
-        "h-11 px-4 rounded-xl border text-sm font-bold flex items-center gap-2 transition-all shadow-sm disabled:opacity-60",
+        "h-10 px-3 rounded-lg border text-sm font-semibold flex items-center gap-2 whitespace-nowrap transition-colors disabled:opacity-60 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
         CORES_BOTAO[cor],
       )}
     >
+      {ocupado ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : <Icone aria-hidden className="h-4 w-4" />}
       {children}
     </button>
   )

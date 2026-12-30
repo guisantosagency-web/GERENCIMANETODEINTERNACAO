@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createBrowserClient } from "@supabase/ssr"
-import { Volume2, VolumeX, FlaskConical, Stethoscope, RotateCcw, CalendarClock, DoorOpen, BellRing, Users, Info, Clock } from "lucide-react"
+import { Volume2, VolumeX, FlaskConical, Stethoscope, RotateCcw, CalendarClock, DoorOpen, BellRing, History, Info, Clock, Ticket, ClipboardCheck } from "lucide-react"
+import { AvisoSenha, AVISO_SENHA_DURACAO_MS } from "@/components/aviso-senha"
+import { BoasVindasSus } from "@/components/boas-vindas-sus"
+import { FundoGrafico } from "@/components/fundo-grafico"
 import { PAINEL_IMAGEM_PREFIXO, PAINEL_RODIZIO_KEY, PAINEL_RODIZIO_PADRAO } from "@/lib/painel-imagens"
 
 // ============================================================
@@ -15,7 +18,7 @@ import { PAINEL_IMAGEM_PREFIXO, PAINEL_RODIZIO_KEY, PAINEL_RODIZIO_PADRAO } from
 
 type Chamada = {
   id: string
-  tipo: "exame" | "consulta" | "retorno"
+  tipo: "exame" | "consulta" | "retorno" | "triagem" | "senha"
   paciente: string
   exame: string | null
   consultorio: string | null
@@ -51,13 +54,8 @@ const TIPO_LABEL: Record<Chamada["tipo"], string> = {
   exame: "Exame",
   consulta: "Consulta",
   retorno: "Retorno",
-}
-
-// Cor de cada tipo de chamada (classes completas para o Tailwind encontrar)
-const TEMA: Record<Chamada["tipo"], { barra: string; texto: string; pill: string; destaque: string }> = {
-  exame: { barra: "bg-violet-500", texto: "text-violet-300", pill: "bg-violet-50 text-violet-700 border-violet-200", destaque: "text-violet-600" },
-  consulta: { barra: "bg-teal-400", texto: "text-teal-300", pill: "bg-teal-50 text-teal-700 border-teal-200", destaque: "text-teal-600" },
-  retorno: { barra: "bg-red-500", texto: "text-red-300", pill: "bg-red-50 text-red-700 border-red-200", destaque: "text-red-600" },
+  triagem: "Triagem",
+  senha: "Senha",
 }
 
 // Recados do rodapé (revezam a cada RODAPE_MS)
@@ -69,9 +67,8 @@ const RECADOS = [
 ]
 const RODAPE_MS = 9000
 
-// Vinheta de boas-vindas: aparece de tempos em tempos quando ninguém está sendo chamado
-const BOAS_VINDAS_INTERVALO_MS = 3 * 60 * 1000
-const BOAS_VINDAS_DURACAO_MS = 8000
+// Aviso animado "já pegou sua senha?", em tela cheia, quando ninguém está sendo chamado
+const AVISO_SENHA_INTERVALO_MS = 5 * 60 * 1000
 
 // Destino dividido em rótulo + valor para o cartão (ex.: "CONSULTÓRIO" + "01")
 function destinoPartes(c: Chamada): { rotulo: string; valor: string; numero: boolean } {
@@ -84,13 +81,15 @@ function destinoPartes(c: Chamada): { rotulo: string; valor: string; numero: boo
 
 // Nome do médico só nas chamadas do consultório
 function medicoDe(c: Chamada) {
-  return c.tipo !== "exame" && c.chamado_por ? c.chamado_por : null
+  return (c.tipo === "consulta" || c.tipo === "retorno") && c.chamado_por ? c.chamado_por : null
 }
 
 const ICONE_TIPO: Record<Chamada["tipo"], typeof Stethoscope> = {
   exame: FlaskConical,
   consulta: Stethoscope,
   retorno: CalendarClock,
+  triagem: ClipboardCheck,
+  senha: Ticket,
 }
 
 function destinoDe(c: Chamada) {
@@ -115,10 +114,18 @@ function semRepetidos(lista: Chamada[], atual: Chamada | null) {
 }
 
 function textoFalado(c: Chamada) {
+  if (c.tipo === "senha") {
+    // "CP-007" é falado como "C P, zero, zero, sete"
+    const digitos = ["zero", "um", "dois", "três", "quatro", "cinco", "seis", "sete", "oito", "nove"]
+    const [letras, numero] = c.paciente.split("-")
+    const artigo = /^sala/i.test(c.consultorio || "") ? "à" : "ao"
+    return `Senha ${letras.split("").join(" ")}, ${[...(numero || "")].map((d) => digitos[Number(d)]).join(", ")}. Compareça ${artigo} ${(c.consultorio || "guichê").toLowerCase()}.`
+  }
   const nome = c.paciente.toLowerCase()
   if (c.tipo === "exame") {
     return `${nome}. Comparecer ao exame: ${(c.exame || "").replace(/•/g, ",").toLowerCase()}.`
   }
+  if (c.tipo === "triagem") return `${nome}. Comparecer à sala de triagem.`
   return `${nome}. Comparecer ao ${(c.consultorio || TIPO_LABEL[c.tipo]).toLowerCase()}.`
 }
 
@@ -144,38 +151,6 @@ function startOfTodayISO() {
 
 const esperar = (ms: number) => new Promise(r => setTimeout(r, ms))
 
-// Tela de boas-vindas: fixa = tela de espera padrão; sem fixa = vinheta que entra e sai
-function BoasVindas({ fixa = false }: { fixa?: boolean }) {
-  // Na tela de espera, a vinheta se repete inteira em ciclos
-  const [ciclo, setCiclo] = useState(0)
-  useEffect(() => {
-    if (!fixa) return
-    const t = setInterval(() => setCiclo(c => c + 1), BOAS_VINDAS_DURACAO_MS)
-    return () => clearInterval(t)
-  }, [fixa])
-
-  return (
-    <div className={`absolute inset-0 z-10 flex flex-col items-center justify-center text-center text-white bg-gradient-to-br from-[#0a2350] via-[#0d2f6b] to-[#0a2350] overflow-hidden ${fixa ? "" : "painel-bv"}`}>
-      <div className="absolute -left-40 -top-40 h-[36rem] w-[36rem] rounded-full bg-white/[0.04] painel-bv-orbe" />
-      <div className="absolute -right-48 -bottom-48 h-[40rem] w-[40rem] rounded-full bg-white/[0.035] painel-bv-orbe" />
-      <div key={ciclo} className={`relative flex flex-col items-center ${fixa ? "painel-bv" : ""}`}>
-      <div className="relative h-48 w-48 rounded-[3rem] bg-white flex items-center justify-center shadow-[0_30px_80px_rgba(0,0,0,0.35)] painel-bv-logo">
-        <img src="/images/hto-20nova.png" alt="HTO Caxias" className="h-40 w-40 object-contain" />
-      </div>
-      <p className="relative mt-12 text-3xl font-bold uppercase tracking-[0.45em] text-white/75 painel-bv-l1">Bem-vindo(a) ao</p>
-      <p className="relative mt-3 font-black font-space uppercase tracking-tight leading-none text-[clamp(4rem,8vw,9rem)] painel-bv-l2">HTO Caxias</p>
-      <div className="relative mt-8 h-1.5 w-64 rounded-full bg-red-500 painel-bv-linha" />
-      <p className="relative mt-8 text-2xl font-semibold text-white/80 painel-bv-l3">Hospital de Traumatologia e Ortopedia</p>
-      </div>
-      {fixa && (
-        <p className="relative mt-14 flex items-center gap-3 text-lg font-bold uppercase tracking-[0.35em] text-white/55">
-          <Volume2 className="h-6 w-6 painel-pulso" /> Aguardando chamadas
-        </p>
-      )}
-    </div>
-  )
-}
-
 export default function PainelPage() {
   const supabase = useMemo(
     () => createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!),
@@ -188,13 +163,13 @@ export default function PainelPage() {
   const [indiceImagem, setIndiceImagem] = useState(0)
   const [rodizioMs, setRodizioMs] = useState(PAINEL_RODIZIO_PADRAO * 1000)
   const [mostrarImagem, setMostrarImagem] = useState(false)
+  const [telaCheia, setTelaCheia] = useState(false) // a chamada em anúncio ocupa a tela toda
   const [somBloqueado, setSomBloqueado] = useState(false)
   const [online, setOnline] = useState(false)
   const [agora, setAgora] = useState<Date | null>(null)
   const [flash, setFlash] = useState(0)
   const [mouseVisivel, setMouseVisivel] = useState(false)
   const [recado, setRecado] = useState(0)
-  const [boasVindas, setBoasVindas] = useState(0) // 0 = escondida; muda o número a cada exibição
 
   const vistos = useRef<Set<string>>(new Set())
   const fila = useRef<Chamada[]>([])
@@ -218,16 +193,20 @@ export default function PainelPage() {
     return () => clearInterval(t)
   }, [])
 
-  // ---------- Vinheta de boas-vindas ----------
+  // ---------- Aviso da senha ----------
+  const [avisoSenha, setAvisoSenha] = useState(0)
   useEffect(() => {
     let esconder: ReturnType<typeof setTimeout> | null = null
-    const t = setInterval(() => {
-      if (atualRef.current) return // nunca por cima de uma chamada
-      setBoasVindas(n => n + 1)
+    const mostrar = () => {
+      if (processando.current) return // nunca durante um anúncio
+      setAvisoSenha(n => n + 1)
       if (esconder) clearTimeout(esconder)
-      esconder = setTimeout(() => setBoasVindas(0), BOAS_VINDAS_DURACAO_MS)
-    }, BOAS_VINDAS_INTERVALO_MS)
-    return () => { clearInterval(t); if (esconder) clearTimeout(esconder) }
+      esconder = setTimeout(() => setAvisoSenha(0), AVISO_SENHA_DURACAO_MS)
+    }
+    // ?aviso=1 no endereço mostra na hora, para conferir
+    const teste = new URLSearchParams(window.location.search).has("aviso") ? setTimeout(mostrar, 0) : null
+    const t = setInterval(mostrar, AVISO_SENHA_INTERVALO_MS)
+    return () => { clearInterval(t); if (teste) clearTimeout(teste); if (esconder) clearTimeout(esconder) }
   }, [])
 
   // ---------- App instalável (tela inicial da TV) ----------
@@ -415,7 +394,7 @@ export default function PainelPage() {
 
   const agendarImagem = useCallback(() => {
     cancelarImagem()
-    timerImagem.current = setTimeout(irParaImagem, MOSTRAR_CHAMADA_MS)
+    timerImagem.current = setTimeout(() => { setTelaCheia(false); irParaImagem() }, MOSTRAR_CHAMADA_MS)
   }, [cancelarImagem, irParaImagem])
 
   // ---------- Fila de anúncios (uma chamada por vez) ----------
@@ -434,6 +413,8 @@ export default function PainelPage() {
         atualRef.current = c
         setAtual(c)
         setMostrarImagem(false)
+        setTelaCheia(true)
+        setAvisoSenha(0)
         setFlash(f => f + 1)
 
         const inicio = Date.now()
@@ -585,66 +566,61 @@ export default function PainelPage() {
   const medicoAtual = atual ? medicoDe(atual) : null
 
   return (
-    <div className={`fixed inset-0 z-50 flex flex-col bg-[#eaf0f8] text-[#0b2550] font-outfit overflow-hidden select-none ${mouseVisivel ? "cursor-default" : "cursor-none"}`}>
+    <div className={`fixed inset-0 z-50 h-screen grid grid-cols-12 grid-rows-[auto_minmax(0,3fr)_minmax(0,2fr)_auto] lg:grid-rows-[auto_minmax(0,1fr)_auto] gap-3 lg:gap-6 p-3 lg:p-6 bg-[#DCE6F5] text-[#0B1F4D] font-outfit overflow-hidden select-none ${mouseVisivel ? "cursor-default" : "cursor-none"}`}>
       {/* ================= Cabeçalho ================= */}
-      <header className="relative flex items-center justify-between h-[112px] px-12 shrink-0 overflow-hidden bg-gradient-to-r from-[#0a2350] via-[#0d2f6b] to-[#0a2350] text-white">
-        {/* formas de fundo */}
-        <div className="absolute -left-24 -top-24 h-72 w-[38rem] rotate-[-8deg] rounded-[4rem] bg-white/[0.04]" />
-        <div className="absolute right-[18%] -bottom-32 h-72 w-[40rem] rotate-[10deg] rounded-[4rem] bg-white/[0.035]" />
-
-        <div className="relative flex items-center gap-7">
-          <div className="h-[78px] w-[78px] rounded-[22px] bg-white flex items-center justify-center shadow-[0_10px_30px_rgba(0,0,0,0.25)]">
-            <img src="/images/hto-20nova.png" alt="HTO Caxias" className="h-[64px] w-[64px] object-contain" />
+      <header className="col-span-12 relative flex items-center justify-between gap-3 h-[clamp(64px,10vh,96px)] px-3 lg:px-6 overflow-hidden rounded-3xl bg-[#0B1F4D] text-white">
+        <div className="flex items-center gap-4 xl:gap-7 min-w-0">
+          <div className="h-[clamp(44px,7vh,68px)] w-[clamp(44px,7vh,68px)] shrink-0 rounded-xl bg-white flex items-center justify-center">
+            <img src="/images/hto-20nova.png" alt="HTO Caxias" className="h-[82%] w-[82%] object-contain" />
           </div>
-          <div className="h-14 w-px bg-white/25" />
-          <div className="leading-none">
-            <h1 className="text-[2.35rem] font-black font-space tracking-tight uppercase">Painel de Chamada</h1>
-            <p className="mt-2.5 text-[0.85rem] font-semibold text-white/75 uppercase tracking-[0.32em]">
+          <div className="hidden md:block leading-none min-w-0">
+            <h1 className="text-2xl xl:text-3xl font-black font-space tracking-tight truncate">Painel de Chamada</h1>
+            <p className="hidden xl:block mt-1.5 text-base font-medium text-white/80">
               Hospital de Traumatologia e Ortopedia · Caxias
             </p>
           </div>
         </div>
 
-        <div className="relative flex items-center gap-6">
+        <div className="flex items-center gap-3 xl:gap-6 shrink-0">
           {somBloqueado && (
-            <span className="flex items-center gap-2 h-11 px-5 rounded-full bg-amber-400/15 border border-amber-300/50 text-sm font-bold uppercase tracking-wider text-amber-200" title="Clique na tela para liberar o som">
-              <VolumeX className="h-5 w-5" /> Toque na tela p/ som
+            <span className="flex items-center gap-2 h-11 px-3 lg:px-5 rounded-lg bg-amber-300 text-base font-bold text-[#0B1F4D]" title="Clique na tela para liberar o som">
+              <VolumeX className="h-5 w-5" /> <span className="hidden sm:inline">Toque na tela p/ som</span><span className="sm:hidden">Sem som</span>
             </span>
           )}
           <span
             title={online ? "Conectado em tempo real" : "Reconectando..."}
-            className={`flex items-center gap-3 h-12 px-6 rounded-full border-2 text-base font-bold uppercase tracking-wide ${online ? "border-emerald-400/70 text-white" : "border-amber-300/70 text-amber-100"}`}
+            className={`flex items-center gap-2 h-11 px-3 lg:px-5 rounded-lg border-2 text-base font-bold ${online ? "border-emerald-400 text-white" : "border-amber-300 text-amber-100"}`}
           >
             <span className="relative flex h-3.5 w-3.5">
               {online && <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-70 animate-ping" />}
               <span className={`relative inline-flex h-3.5 w-3.5 rounded-full ${online ? "bg-emerald-400" : "bg-amber-300"}`} />
             </span>
-            {online ? "Ao vivo" : "Reconectando"}
+            <span className="hidden sm:inline">{online ? "Ao vivo" : "Reconectando"}</span>
+            <span className="sr-only sm:hidden">{online ? "Ao vivo" : "Reconectando"}</span>
           </span>
           {atual && (
             <button
               onClick={repetirAtual}
               title="Repetir anúncio"
-              className="h-12 w-12 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/20 cursor-pointer"
+              aria-label="Repetir anúncio"
+              className="h-11 w-11 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 border border-white/30 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
               <RotateCcw className="h-5 w-5" />
             </button>
           )}
-          <div className="h-14 w-px bg-white/25" />
           <div className="text-right">
-            <p className="text-[3.4rem] font-black font-space tabular-nums leading-none tracking-tight">
+            <p className="text-3xl lg:text-[clamp(1.875rem,5vh,3rem)] font-black font-space tabular-nums leading-none tracking-tight">
               {agora ? agora.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "--:--"}
             </p>
-            <p className="mt-1.5 text-sm font-semibold text-white/80 first-letter:uppercase">
+            <p className="hidden lg:block mt-1.5 text-base font-medium text-white/85 first-letter:uppercase">
               {agora ? agora.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" }) : ""}
             </p>
           </div>
         </div>
       </header>
 
-      <div className="flex-1 grid grid-cols-[1fr_minmax(400px,29%)] min-h-0">
         {/* ================= Área principal ================= */}
-        <section className="relative min-h-0 overflow-hidden bg-white">
+        <section className={telaCheia && atual ? "fixed inset-0 z-30 overflow-hidden bg-white" : "col-span-12 lg:col-span-8 relative min-h-0 overflow-hidden rounded-3xl bg-white"}>
           {/* Imagens: ocupam a área toda, troca com transição suave */}
           {imagens.map((src, i) => (
             <img
@@ -658,9 +634,9 @@ export default function PainelPage() {
           {exibirImagem && imagens.length > 1 && (
             <>
               <div className="absolute inset-x-0 bottom-0 h-1.5 bg-black/10">
-                <div key={indiceImagem} className="h-full bg-[#0d2f6b] painel-progresso" style={{ animationDuration: `${rodizioMs}ms` }} />
+                <div key={indiceImagem} className="h-full bg-primary painel-progresso" style={{ animationDuration: `${rodizioMs}ms` }} />
               </div>
-              <div className="absolute bottom-5 right-6 flex gap-2 rounded-full bg-[#0a2350]/70 backdrop-blur px-3 py-2">
+              <div className="absolute bottom-5 right-6 flex gap-2 rounded-full bg-black/70 px-3 py-2">
                 {imagens.map((_, i) => (
                   <span key={i} className={`h-2 rounded-full transition-all duration-500 ${i === indiceVisivel ? "w-6 bg-white" : "w-2 bg-white/40"}`} />
                 ))}
@@ -670,123 +646,122 @@ export default function PainelPage() {
 
           {atual && partesAtual ? (
             /* ----- Chamada em destaque ----- */
-            <div key={flash} className="absolute inset-0 flex items-center justify-center px-16 text-center bg-gradient-to-br from-white via-[#f3f7fd] to-[#e4ecf8] painel-flash">
-              <div className="absolute -left-40 -bottom-40 h-[34rem] w-[34rem] rounded-full bg-[#0d2f6b]/[0.04]" />
-              <div className="absolute -right-32 -top-32 h-[28rem] w-[28rem] rounded-full bg-[#0d2f6b]/[0.05]" />
+            <div key={flash} className="absolute inset-0 flex flex-col gap-[min(1.5rem,2vh)] p-4 lg:p-8 bg-white painel-flash [&>*:not([aria-hidden])]:relative">
+              {telaCheia && <FundoGrafico forte />}
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <span className="flex items-center gap-3 h-12 px-5 rounded-xl bg-primary text-white text-2xl font-bold">
+                  <BellRing className="h-6 w-6 painel-sino" /> Chamando
+                </span>
+                <span className="flex items-center gap-3 h-12 px-5 rounded-xl border-2 border-[#0B1F4D] text-[#0B1F4D] text-2xl font-bold">
+                  <IconeTipo className="h-6 w-6" /> {TIPO_LABEL[atual.tipo]}
+                </span>
+                <span className="ml-auto flex items-center gap-2 text-xl lg:text-2xl font-semibold text-[#545B66] tabular-nums">
+                  <Clock aria-hidden className="h-6 w-6" /> Chamado às {horaCurta(atual.created_at)}
+                </span>
+              </div>
 
-              <div className="relative w-full">
-                <div className="flex items-center justify-center gap-4">
-                  <span className="flex items-center gap-3 h-12 px-6 rounded-full bg-[#0a2350] text-white text-lg font-bold uppercase tracking-[0.25em]">
-                    <BellRing className="h-5 w-5 painel-sino" /> Chamando
-                  </span>
-                  <span className={`flex items-center gap-3 h-12 px-6 rounded-full border-2 text-lg font-bold uppercase tracking-[0.25em] ${TEMA[atual.tipo].pill}`}>
-                    <IconeTipo className="h-5 w-5" /> {TIPO_LABEL[atual.tipo]}
-                  </span>
-                </div>
-
-                <h2 className="mt-10 font-black font-space uppercase leading-[1.02] tracking-tight text-[#0a2350] text-[clamp(3rem,6.4vw,8.5rem)] break-words">
+              <div className={telaCheia ? "mt-auto min-h-0 flex items-center" : "flex-1 min-h-0 flex items-center"}>
+                <h2 className={`w-full font-black font-space leading-[1.02] tracking-tight text-[#0B1F4D] break-words ${telaCheia ? "text-center text-[clamp(3rem,min(9vw,19vh),15rem)]" : "text-[clamp(2.5rem,min(6vw,13vh),8.5rem)]"}`}>
                   {atual.paciente}
                 </h2>
+              </div>
 
-                <div className="mt-12 inline-flex items-stretch max-w-full rounded-[2rem] bg-[#0a2350] text-white overflow-hidden shadow-[0_24px_60px_rgba(10,35,80,0.35)]">
-                  <span className={`w-3 shrink-0 ${TEMA[atual.tipo].barra}`} />
-                  <span className="flex items-center gap-8 pl-10 pr-12 py-7 min-w-0">
-                    <span className="text-left min-w-0">
-                      <span className="block text-base font-bold uppercase tracking-[0.3em] text-white/70">
-                        {partesAtual.numero ? "Dirija-se ao" : atual.tipo === "exame" ? "Comparecer ao exame" : "Dirija-se ao"}
-                      </span>
-                      <span className="block mt-1 font-black font-space uppercase leading-tight text-[clamp(1.75rem,3.2vw,4rem)] break-words">
-                        {partesAtual.numero ? `${partesAtual.rotulo} ${partesAtual.valor}` : partesAtual.valor}
-                      </span>
-                      {medicoAtual && (
-                        <span className="block mt-2 text-[clamp(1.1rem,1.6vw,1.9rem)] font-semibold text-white/85">Com {medicoAtual}</span>
-                      )}
-                    </span>
-                    {atual.tipo === "exame" ? (
-                      <IconeTipo className="h-16 w-16 shrink-0 text-white/80" />
-                    ) : (
-                      <DoorOpen className="h-16 w-16 shrink-0 text-white/80" />
-                    )}
+              <div className={`shrink-0 flex items-center gap-4 lg:gap-8 rounded-3xl bg-primary text-white shadow-xl shadow-primary/30 px-5 lg:px-8 ${telaCheia ? "mt-[3vh] mb-auto py-[4vh]" : "py-[min(1.5rem,2vh)]"}`}>
+                {atual.tipo === "exame" ? (
+                  <IconeTipo aria-hidden className="hidden sm:block h-16 w-16 shrink-0 text-white/80" />
+                ) : (
+                  <DoorOpen aria-hidden className="hidden sm:block h-16 w-16 shrink-0 text-white/80" />
+                )}
+                <div className="flex-1 min-w-0">
+                  <span className={`block font-semibold text-white/85 ${telaCheia ? "text-[clamp(1.5rem,4vh,3rem)]" : "text-xl lg:text-2xl"}`}>
+                    {atual.tipo === "triagem" || /^sala/i.test(atual.consultorio || "") ? "Dirija-se à" : atual.tipo === "exame" && !partesAtual.numero ? "Comparecer ao exame" : "Dirija-se ao"}
                   </span>
+                  <span className={`block mt-1 font-black font-space leading-tight break-words ${telaCheia ? "text-[clamp(2.5rem,min(6vw,12vh),9rem)]" : "text-[clamp(1.75rem,min(3.6vw,8vh),4.5rem)]"}`}>
+                    {partesAtual.numero ? partesAtual.rotulo : partesAtual.valor}
+                  </span>
+                  {medicoAtual && (
+                    <span className="block mt-1 text-[clamp(1.1rem,1.6vw,1.9rem)] font-semibold text-white/85">Com {medicoAtual}</span>
+                  )}
                 </div>
-
-                <p className="mt-8 text-xl font-semibold text-[#0b2550]/60 tabular-nums">Chamado às {horaCurta(atual.created_at)}</p>
+                {partesAtual.numero && (
+                  <span className="shrink-0 min-w-[1.4em] rounded-3xl bg-white text-primary px-4 py-2 text-center font-black font-space leading-none tabular-nums text-[clamp(3rem,min(9vw,18vh),11rem)]">
+                    {partesAtual.valor}
+                  </span>
+                )}
               </div>
             </div>
           ) : !exibirImagem ? (
             /* ----- Sem chamada e sem imagem: boas-vindas (padrão) ----- */
-            <BoasVindas fixa />
+            <div className="absolute inset-0 bg-white"><BoasVindasSus /></div>
           ) : null}
 
-          {/* ----- Vinheta de boas-vindas (de tempos em tempos, por cima das imagens) ----- */}
-          {boasVindas > 0 && !atual && exibirImagem && <BoasVindas key={boasVindas} />}
         </section>
 
         {/* ================= Últimas chamadas ================= */}
-        <aside className="relative min-h-0 flex flex-col bg-[#f6f9fd] border-l border-[#0a2350]/10 shadow-[-12px_0_40px_rgba(10,35,80,0.06)]">
-          <div className="flex items-center gap-4 px-8 pt-8 pb-5 shrink-0">
-            <Users className="h-7 w-7 text-[#0a2350]" />
-            <h3 className="text-xl font-black uppercase tracking-[0.18em] text-[#0a2350] whitespace-nowrap">Últimas chamadas</h3>
-            <div className="h-px flex-1 bg-[#0a2350]/20" />
+        <aside className="col-span-12 lg:col-span-4 relative min-h-0 flex flex-col overflow-hidden rounded-3xl bg-white">
+          <div className="flex items-center gap-3 px-4 lg:px-5 py-[min(1rem,1.5vh)] shrink-0 border-b border-[#DCE6F5]">
+            <History aria-hidden className="h-7 w-7 text-[#0B1F4D]" />
+            <h3 className="text-2xl font-bold text-[#0B1F4D] whitespace-nowrap">Últimas chamadas</h3>
           </div>
 
-          <ul className="flex-1 overflow-hidden px-6 pb-6 space-y-3.5">
-            {historico.length === 0 && (
-              <li className="px-2 py-4 text-[#0b2550]/45 font-bold uppercase tracking-wider">Nenhuma chamada anterior</li>
-            )}
-            {historico.map((c, i) => {
-              const t = TEMA[c.tipo]
-              const d = destinoPartes(c)
-              const medico = medicoDe(c)
-              return (
-                <li
-                  key={c.id}
-                  className="relative overflow-hidden rounded-2xl bg-[#0a2350] text-white pl-7 pr-6 pt-3.5 pb-3 shadow-[0_10px_24px_rgba(10,35,80,0.18)]"
-                  style={{ opacity: Math.max(0.55, 1 - i * 0.09) }}
-                >
-                  <span className={`absolute left-0 top-0 bottom-0 w-2 ${t.barra}`} />
-                  <div className="flex items-center gap-5">
+          {historico.length === 0 ? (
+            <p className="p-5 text-xl font-medium text-[#545B66]">Nenhuma chamada anterior</p>
+          ) : (
+            <ul className="flex-1 min-h-0 flex flex-col overflow-y-auto lg:grid lg:grid-rows-5 lg:overflow-hidden gap-2 p-2 lg:p-3">
+              {historico.map(c => {
+                const d = destinoPartes(c)
+                const medico = medicoDe(c)
+                const Icone = ICONE_TIPO[c.tipo]
+                return (
+                  <li key={c.id} className="shrink-0 py-2 lg:py-0 min-h-0 overflow-hidden flex items-center gap-3 rounded-3xl bg-brand-soft text-[#0B1F4D] px-3 lg:px-4">
                     <div className="min-w-0 flex-1">
-                      <p className={`text-sm font-black uppercase tracking-[0.2em] ${t.texto}`}>
-                        {TIPO_LABEL[c.tipo]}
+                      <p className="text-[clamp(1rem,2.6vh,1.5rem)] font-black font-space leading-tight truncate">{c.paciente}</p>
+                      <p className="flex items-center gap-2 text-base font-semibold text-[#1E3A8A] min-w-0">
+                        <Icone aria-hidden className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{TIPO_LABEL[c.tipo]}{medico ? ` · Com ${medico}` : !d.numero && d.valor !== TIPO_LABEL[c.tipo] ? ` · ${d.valor}` : ""}</span>
                       </p>
-                      <p className="mt-0.5 text-[1.55rem] font-black font-space uppercase leading-tight truncate">{c.paciente}</p>
-                      {medico ? (
-                        <p className="text-base font-semibold text-white/80 truncate">Com {medico}</p>
-                      ) : !d.numero ? (
-                        <p className="text-base font-semibold text-white/80 uppercase truncate">{d.valor}</p>
-                      ) : null}
+                      <p className="text-sm font-semibold text-[#545B66] tabular-nums truncate">{horaCurta(c.created_at)} · {haQuantoTempo(c.created_at, agora)}</p>
                     </div>
                     {d.numero && (
-                      <div className="text-right shrink-0">
-                        <p className="text-xs font-bold uppercase tracking-widest text-white/70">{d.rotulo}</p>
-                        <p className="text-[2.6rem] font-black font-space leading-none tabular-nums">{d.valor}</p>
+                      <div className="text-center shrink-0 rounded-xl bg-brand-strong text-white px-3 py-1">
+                        <p className="text-xs font-semibold text-white/80">{d.rotulo}</p>
+                        <p className="text-[clamp(1.5rem,4.5vh,2.6rem)] font-black font-space leading-none tabular-nums">{d.valor}</p>
                       </div>
                     )}
-                  </div>
-                  <div className="mt-2.5 pt-2.5 border-t border-white/10 flex items-center gap-2.5">
-                    <Clock className="h-5 w-5 text-white/70 shrink-0" />
-                    <span className="text-base font-semibold text-white/80">
-                      Chamado às <span className="font-black text-white tabular-nums">{horaCurta(c.created_at)}</span>
-                    </span>
-                    <span className="ml-auto shrink-0 rounded-full bg-white/15 px-3 py-0.5 text-sm font-bold text-white tabular-nums">
-                      {haQuantoTempo(c.created_at, agora)}
-                    </span>
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
+                    {/* exame e triagem não têm número: mesmo selo, com o ícone */}
+                    {!d.numero && (c.tipo === "exame" || c.tipo === "triagem" || c.tipo === "senha") && (
+                      <div className="shrink-0 flex flex-col items-center rounded-xl bg-brand-strong text-white px-3 py-1 min-w-[6.5rem]">
+                        <p className="text-xs font-semibold uppercase text-white/80">{TIPO_LABEL[c.tipo]}</p>
+                        <Icone aria-hidden className="h-[clamp(1.5rem,4.5vh,2.6rem)] w-[clamp(1.5rem,4.5vh,2.6rem)]" />
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+
+          {/* Aviso fixo para quem acabou de chegar */}
+          <div className="shrink-0 m-2 lg:m-3 flex items-center gap-4 rounded-3xl bg-primary text-white p-4 lg:p-5">
+            <span aria-hidden className="hidden sm:grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-white text-primary">
+              <Ticket className="h-7 w-7" />
+            </span>
+            <div className="min-w-0">
+              <p className="font-black font-space leading-tight text-[clamp(1.25rem,3.2vh,2.25rem)]">Chegou agora? Já pegou sua senha?</p>
+              <p className="mt-1 font-semibold leading-snug text-white/90 text-[clamp(1rem,2.2vh,1.5rem)]">Se não, dirija-se ao guichê ao lado da porta de vidro e retire a sua senha.</p>
+            </div>
+          </div>
         </aside>
-      </div>
+
+      {avisoSenha > 0 && <AvisoSenha key={avisoSenha} />}
 
       {/* ================= Rodapé com recados ================= */}
-      <footer className="relative h-[68px] shrink-0 flex items-center gap-6 px-12 bg-gradient-to-r from-[#0a2350] via-[#0d2f6b] to-[#0a2350] text-white overflow-hidden">
-        <span className="flex items-center gap-2.5 h-10 px-5 rounded-full bg-white/10 text-sm font-black uppercase tracking-[0.2em] shrink-0">
+      <footer className="col-span-12 relative h-[clamp(40px,6vh,56px)] flex items-center gap-4 xl:gap-6 px-3 lg:px-6 rounded-3xl bg-[#0B1F4D] text-white overflow-hidden">
+        <span className="hidden sm:flex items-center gap-2.5 h-8 px-3 rounded-lg bg-white/10 text-base font-bold shrink-0">
           <Info className="h-4 w-4" /> Informações
         </span>
-        <p key={recado} className="text-xl font-semibold truncate painel-recado">{RECADOS[recado % RECADOS.length]}</p>
-        <p className="ml-auto shrink-0 text-sm font-semibold text-white/60">Desenvolvido por <span className="font-bold text-white/85">Guilherme Santos</span> · Avero Agency</p>
+        <p key={recado} className="min-w-0 text-base lg:text-xl font-semibold truncate painel-recado">{RECADOS[recado % RECADOS.length]}</p>
+        <p className="hidden xl:block ml-auto shrink-0 text-sm font-medium text-white/70">Desenvolvido por <span className="font-bold text-white/90">Guilherme Santos</span> · Avero Agency</p>
       </footer>
 
       <style>{`
@@ -806,18 +781,6 @@ export default function PainelPage() {
         .painel-progresso { animation-name: painelProgresso; animation-timing-function: linear; animation-fill-mode: forwards; }
         @keyframes painelRecado { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
         .painel-recado { animation: painelRecado 0.7s ease-out; }
-        @keyframes painelBv { 0% { opacity: 0; } 8% { opacity: 1; } 90% { opacity: 1; } 100% { opacity: 0; } }
-        .painel-bv { animation: painelBv ${BOAS_VINDAS_DURACAO_MS}ms ease-in-out forwards; }
-        @keyframes painelBvLogo { 0% { opacity: 0; transform: scale(0.6) rotate(-8deg); } 60% { transform: scale(1.06) rotate(1deg); } 100% { opacity: 1; transform: scale(1) rotate(0); } }
-        .painel-bv-logo { animation: painelBvLogo 0.9s cubic-bezier(.2,.9,.3,1.2) 0.3s both; }
-        @keyframes painelBvSobe { from { opacity: 0; transform: translateY(30px); letter-spacing: 0.6em; } to { opacity: 1; transform: translateY(0); } }
-        .painel-bv-l1 { animation: painelBvSobe 0.8s ease-out 0.9s both; }
-        .painel-bv-l2 { animation: painelBvSobe 0.9s ease-out 1.2s both; }
-        .painel-bv-l3 { animation: painelBvSobe 0.8s ease-out 1.7s both; }
-        @keyframes painelBvLinha { from { width: 0; } to { width: 16rem; } }
-        .painel-bv-linha { animation: painelBvLinha 0.8s ease-out 1.6s both; }
-        @keyframes painelBvOrbe { from { transform: scale(0.8); } to { transform: scale(1.15); } }
-        .painel-bv-orbe { animation: painelBvOrbe 8s ease-in-out infinite alternate; }
         @keyframes painelPulso { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }
         .painel-pulso { animation: painelPulso 2s ease-in-out infinite; }
       `}</style>

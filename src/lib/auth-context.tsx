@@ -1,4 +1,5 @@
-"use client"
+"use client"
+import { substituirPacientes } from "@/lib/importar-pacientes"
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, type ReactNode } from "react"
 import { createBrowserClient } from "@supabase/ssr"
 import { format } from "date-fns"
@@ -752,8 +753,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const importPatientsFromCSV = useCallback(
     async (np: Patient[]) => {
-      try {
-        await supabase.from("patients").delete().neq("id", 0)
         const ti = np.map((p) => ({
           ordem: p.ordem,
           data: p.data,
@@ -785,51 +784,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           cep: p.cep,
         }))
 
-        const { data, error } = await supabase.from("patients").insert(ti).select()
-        if (error) throw error
+        // Falhas sobem para a tela; nada é apagado antes de o arquivo estar gravado
+        const data = await substituirPacientes(supabase, ti)
 
-        // Sincronizar procedências após a importação
-        await syncProcedencias()
+        const mp: Patient[] = data.map((p: any) => ({
+          id: p.id,
+          ordem: p.ordem,
+          data: p.data,
+          paciente: p.paciente,
+          cidadeOrigem: p.cidade_origem || "",
+          estado: p.estado || "MA",
+          horario: p.horario || "",
+          leito: p.leito || "",
+          sus: p.sus || "",
+          cpf: p.cpf || "",
+          dataNascimento: p.data_nascimento || "",
+          idade: p.idade || "",
+          procedencia: p.procedencia || "",
+          isResidencia: p.is_residencia || false,
+          destino: p.destino || "",
+          prontuario: p.prontuario,
+          medico: p.medico || "",
+          procedimento: p.procedimento || "",
+          recepcionista: p.recepcionista || "",
+          telefone: p.telefone || "",
+          mae: p.mae || "",
+          pai: p.pai || "",
+          estadoCivil: p.estado_civil || "",
+          rg: p.rg || "",
+          sexo: p.sexo || "",
+          municipioNascimento: p.municipio_nascimento || "",
+          endereco: p.endereco || "",
+          bairro: p.bairro || "",
+          cep: p.cep || "",
+        }))
+        setPatientsState(mp)
+        localStorage.setItem("hto_patients", JSON.stringify(mp))
 
-        if (data) {
-          const mp: Patient[] = data.map((p: any) => ({
-            id: p.id,
-            ordem: p.ordem,
-            data: p.data,
-            paciente: p.paciente,
-            cidadeOrigem: p.cidade_origem || "",
-            estado: p.estado || "MA",
-            horario: p.horario || "",
-            leito: p.leito || "",
-            sus: p.sus || "",
-            cpf: p.cpf || "",
-            dataNascimento: p.data_nascimento || "",
-            idade: p.idade || "",
-            procedencia: p.procedencia || "",
-            isResidencia: p.is_residencia || false,
-            destino: p.destino || "",
-            prontuario: p.prontuario,
-            medico: p.medico || "",
-            procedimento: p.procedimento || "",
-            recepcionista: p.recepcionista || "",
-            telefone: p.telefone || "",
-            mae: p.mae || "",
-            pai: p.pai || "",
-            estadoCivil: p.estado_civil || "",
-            rg: p.rg || "",
-            sexo: p.sexo || "",
-            municipioNascimento: p.municipio_nascimento || "",
-            endereco: p.endereco || "",
-            bairro: p.bairro || "",
-            cep: p.cep || "",
-          }))
-          setPatientsState(mp)
-          localStorage.setItem("hto_patients", JSON.stringify(mp))
-        }
-      } catch (e) {
-        setPatientsState(np)
-        localStorage.setItem("hto_patients", JSON.stringify(np))
-      }
+        // Sincronizar procedências após a importação (falha aqui não desfaz a importação)
+        await syncProcedencias().catch(() => {})
     },
     [supabase, syncProcedencias],
   )

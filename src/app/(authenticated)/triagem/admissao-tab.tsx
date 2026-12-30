@@ -6,15 +6,18 @@ import { searchMasterPatients, type MasterPatient } from "@/lib/patient-search"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Search, Save, User, FileText, Printer, CheckCircle2, ChevronRight, Hash, X, Activity, Droplet, Clock, CalendarDays, Key, Users, ArrowLeft, Trash2 } from "lucide-react"
+import { Search, Save, User, FileText, Printer, CheckCircle2, ChevronRight, Hash, X, Activity, Droplet, Clock, CalendarDays, Key, Users, ArrowLeft, Trash2, Check, Pencil } from "lucide-react"
 import { differenceInYears, parseISO } from "date-fns"
 import { useAuth } from "@/lib/auth-context"
 import { generateAdmissaoHtml } from "@/components/print-admissao-template"
 
 import { avisar, confirmar } from "@/lib/feedback"
+import { BotaoOcupado, Listagem, useDestaque } from "@/components/listagem"
+import { FOCO, Secao, campoSelect } from "@/components/central-dashboards/ui"
+import { Bloco, Grade, ICONES, Selo } from "@/components/pagina"
+import { cn } from "@/lib/utils"
+import { FaixaStatus } from "./faixa"
 function getSupabase() {
   return createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
 }
@@ -30,8 +33,19 @@ interface BooleanField {
 
 const emptyField = (): BooleanField => ({ checked: null, details: "" })
 
+const SELECT = cn("flex h-10 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground mt-1 cursor-pointer", FOCO)
+
 export default function AdmissaoEnfermagemTab() {
-  const { patients, logos } = useAuth()
+  const { patients, logos, isLoading } = useAuth()
+  const [carregandoAdm, setCarregandoAdm] = useState(true)
+  const [erroAdm, setErroAdm] = useState(false)
+  const [recarga, setRecarga] = useState(0)
+  const [abrindoId, setAbrindoId] = useState<string | null>(null)
+  const [imprimindoId, setImprimindoId] = useState<string | null>(null)
+  const [excluindoId, setExcluindoId] = useState<string | null>(null)
+  const [alterado, setAlterado] = useState(false)
+  const [salvo, setSalvo] = useState(false)
+  const [destaque, destacar] = useDestaque()
   const [view, setView] = useState<"list" | "form">("list")
   const [admissions, setAdmissions] = useState<any[]>([])
   const [currentAdmissionId, setCurrentAdmissionId] = useState<string | null>(null)
@@ -47,12 +61,21 @@ export default function AdmissaoEnfermagemTab() {
   // To handle the load of nursing admissions to see what's launched
   useEffect(() => {
     const fetchAdmissions = async () => {
-      const supabase = getSupabase()
-      const { data } = await supabase.from('nursing_admissions').select('id, patient_id, prontuario, patient_name, created_at')
-      if (data) setAdmissions(data)
+      setCarregandoAdm(true)
+      setErroAdm(false)
+      try {
+        const supabase = getSupabase()
+        const { data, error } = await supabase.from('nursing_admissions').select('id, patient_id, prontuario, patient_name, created_at')
+        if (error) setErroAdm(true)
+        if (data) setAdmissions(data)
+      } catch {
+        setErroAdm(true)
+      } finally {
+        setCarregandoAdm(false)
+      }
     }
     fetchAdmissions()
-  }, [view]) // reload when arriving at list 
+  }, [view, recarga]) // reload when arriving at list 
 
   const [formData, setFormData] = useState({
     patient_id: null as number | null,
@@ -209,12 +232,18 @@ export default function AdmissaoEnfermagemTab() {
       evolucao_enfermagem: ""
     })
     setCurrentAdmissionId(null)
+    setAlterado(false)
+    setSalvo(false)
     setView("form")
   }
 
   const handleEditar = async (p: any, obj: any) => {
+    if (abrindoId) return
+    setAbrindoId(String(p.id))
+    try {
     const supabase = getSupabase()
-    const { data } = await supabase.from('nursing_admissions').select('*').eq('id', obj.id).single()
+    const { data, error } = await supabase.from('nursing_admissions').select('*').eq('id', obj.id).single()
+    if (error || !data) avisar("Não foi possível abrir a ficha. Tente novamente.", "erro")
     if (data) {
       let sexo = "Masculino"
       if (p.sexo) sexo = p.sexo.toLowerCase().startsWith('m') ? "Masculino" : "Feminino"
@@ -244,7 +273,14 @@ export default function AdmissaoEnfermagemTab() {
         evolucao_enfermagem: data.evolucao_enfermagem || ""
       })
       setCurrentAdmissionId(data.id)
+      setAlterado(false)
+      setSalvo(false)
       setView("form")
+    }
+    } catch {
+      avisar("Não foi possível abrir a ficha. Verifique a conexão.", "erro")
+    } finally {
+      setAbrindoId(null)
     }
   }
 
@@ -257,17 +293,26 @@ export default function AdmissaoEnfermagemTab() {
     
     // Fallback loading message
     printWindow.document.write("<html><body><h2>Gerando PDF, por favor aguarde...</h2></body></html>")
-    
-    const supabase = getSupabase()
-    const { data } = await supabase.from('nursing_admissions').select('*').eq('id', obj.id).single()
-    if (data) {
-      const htmlContent = generateAdmissaoHtml(data, logos)
-      printWindow.document.open()
-      printWindow.document.write(htmlContent)
-      printWindow.document.close()
-      setTimeout(() => printWindow.print(), 500)
-    } else {
+
+    setImprimindoId(String(obj.id))
+    try {
+      const supabase = getSupabase()
+      const { data } = await supabase.from('nursing_admissions').select('*').eq('id', obj.id).single()
+      if (data) {
+        const htmlContent = generateAdmissaoHtml(data, logos)
+        printWindow.document.open()
+        printWindow.document.write(htmlContent)
+        printWindow.document.close()
+        setTimeout(() => printWindow.print(), 500)
+      } else {
+        printWindow.close()
+        avisar("Não foi possível gerar o PDF desta ficha.", "erro")
+      }
+    } catch {
       printWindow.close()
+      avisar("Não foi possível gerar o PDF. Verifique a conexão.", "erro")
+    } finally {
+      setImprimindoId(null)
     }
   }
 
@@ -276,6 +321,7 @@ export default function AdmissaoEnfermagemTab() {
       return
     }
 
+    setExcluindoId(String(obj.id))
     try {
       const supabase = getSupabase()
       const { error } = await supabase.from('nursing_admissions').delete().eq('id', obj.id)
@@ -288,6 +334,8 @@ export default function AdmissaoEnfermagemTab() {
       avisar("Ficha excluída com sucesso!")
     } catch (err: any) {
       avisar("Erro ao excluir: " + err.message)
+    } finally {
+      setExcluindoId(null)
     }
   }
 
@@ -342,6 +390,7 @@ export default function AdmissaoEnfermagemTab() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (isSaving) return
     setIsSaving(true)
     
     try {
@@ -381,12 +430,21 @@ export default function AdmissaoEnfermagemTab() {
       }
       
       setSuccess(true)
+      setAlterado(false)
+      setSalvo(true)
+      avisar("Ficha de admissão salva com sucesso!", "sucesso")
       setTimeout(() => setSuccess(false), 3000)
     } catch (err: any) {
       avisar("Erro ao salvar: " + err.message)
     } finally {
       setIsSaving(false)
     }
+  }
+
+  const voltar = async () => {
+    if (alterado && !(await confirmar({ titulo: "Sair sem salvar?", mensagem: "As alterações desta ficha serão descartadas.", confirmarTexto: "Descartar", perigo: true }))) return
+    if (salvo) destacar(String(formData.patient_id))
+    setView("list")
   }
 
   const handlePrint = async () => {
@@ -404,48 +462,40 @@ export default function AdmissaoEnfermagemTab() {
     const data = (formData as any)[category][itemKey]
     
     return (
-      <div className="flex flex-col md:flex-row md:items-center gap-4 p-4 border-b border-border/40 hover:bg-slate-50/50 transition-colors">
-        <div className="flex-1 md:w-1/3">
-          <span className="text-sm font-bold text-slate-700">{title}</span>
-        </div>
-        
-        <div className="flex items-center gap-4 w-32 shrink-0">
-          <label className="flex flex-col items-center gap-1 cursor-pointer group">
-            <div className={`w-10 h-10 rounded-xl border-2 flex items-center justify-center transition-all ${data.checked === 'nao' ? 'border-red-500 bg-red-50 text-red-600' : 'border-slate-200 bg-white text-slate-300 group-hover:border-slate-300'}`}>
-              <X className="h-5 w-5" />
-            </div>
-            <input 
-              type="radio" 
-              name={`${category}_${itemKey}`} 
-              className="hidden" 
-              checked={data.checked === 'nao'} 
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-4 gap-y-2 px-4 sm:px-5 py-3 border-b last:border-b-0">
+        <span className="text-sm font-medium text-foreground sm:flex-1 sm:min-w-40">{title}</span>
+
+        <div role="radiogroup" aria-label={title} className="inline-flex self-start sm:self-auto shrink-0 rounded-lg bg-muted p-1">
+          <label className={cn("h-9 px-3 rounded-md text-sm inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring", data.checked === 'nao' ? "bg-card text-foreground font-semibold shadow-xs" : "text-muted-foreground font-medium hover:text-foreground")}>
+            <input
+              type="radio"
+              name={`${category}_${itemKey}`}
+              className="sr-only"
+              checked={data.checked === 'nao'}
               onChange={() => updateField(category, itemKey, 'checked', 'nao')}
             />
-            <span className={`text-[10px] font-black uppercase tracking-wider ${data.checked === 'nao' ? 'text-red-600' : 'text-slate-400'}`}>Não</span>
+            {data.checked === 'nao' && <X aria-hidden className="h-4 w-4" />}Não
           </label>
-          
-          <label className="flex flex-col items-center gap-1 cursor-pointer group">
-            <div className={`w-10 h-10 rounded-xl border-2 flex items-center justify-center transition-all ${data.checked === 'sim' ? 'border-emerald-500 bg-emerald-50 text-emerald-600' : 'border-slate-200 bg-white text-slate-300 group-hover:border-slate-300'}`}>
-              <CheckCircle2 className="h-5 w-5" />
-            </div>
-             <input 
-              type="radio" 
-              name={`${category}_${itemKey}`} 
-              className="hidden"
-              checked={data.checked === 'sim'} 
+          <label className={cn("h-9 px-3 rounded-md text-sm inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring", data.checked === 'sim' ? "bg-card text-foreground font-semibold shadow-xs" : "text-muted-foreground font-medium hover:text-foreground")}>
+            <input
+              type="radio"
+              name={`${category}_${itemKey}`}
+              className="sr-only"
+              checked={data.checked === 'sim'}
               onChange={() => updateField(category, itemKey, 'checked', 'sim')}
             />
-            <span className={`text-[10px] font-black uppercase tracking-wider ${data.checked === 'sim' ? 'text-emerald-600' : 'text-slate-400'}`}>Sim</span>
+            {data.checked === 'sim' && <Check aria-hidden className="h-4 w-4" />}Sim
           </label>
         </div>
 
-        <div className="flex-1 min-w-0">
+        <div className="min-w-0 sm:basis-64 sm:flex-[2]">
           {category === "dispositivos" && itemKey === "puncao_venosa" ? (
              <div className="flex flex-col sm:flex-row gap-3">
                <Input 
                  type="date" 
                  placeholder="Data:" 
-                 className={`flex-1 transition-all ${data.checked !== 'sim' ? 'opacity-30 cursor-not-allowed bg-slate-50' : 'bg-white shadow-sm focus:ring-emerald-500/20'}`}
+                 aria-label={`${title} - Data`}
+                 className="flex-1 bg-card"
                  value={data.date || ""}
                  onChange={(e) => updateField(category, itemKey, 'date', e.target.value)}
                  disabled={data.checked !== 'sim'}
@@ -453,7 +503,8 @@ export default function AdmissaoEnfermagemTab() {
                <Input 
                  type="text" 
                  placeholder="Local:" 
-                 className={`flex-1 transition-all ${data.checked !== 'sim' ? 'opacity-30 cursor-not-allowed bg-slate-50' : 'bg-white shadow-sm focus:ring-emerald-500/20'}`}
+                 aria-label={`${title} - Local`}
+                 className="flex-1 bg-card"
                  value={data.details || ""}
                  onChange={(e) => updateField(category, itemKey, 'details', e.target.value)}
                  disabled={data.checked !== 'sim'}
@@ -461,7 +512,8 @@ export default function AdmissaoEnfermagemTab() {
                <Input 
                  type="text" 
                  placeholder="Dispositivo:" 
-                 className={`flex-1 transition-all ${data.checked !== 'sim' ? 'opacity-30 cursor-not-allowed bg-slate-50' : 'bg-white shadow-sm focus:ring-emerald-500/20'}`}
+                 aria-label={`${title} - Dispositivo`}
+                 className="flex-1 bg-card"
                  value={data.details2 || ""}
                  onChange={(e) => updateField(category, itemKey, 'details2', e.target.value)}
                  disabled={data.checked !== 'sim'}
@@ -472,7 +524,8 @@ export default function AdmissaoEnfermagemTab() {
                <Input 
                  type="date" 
                  placeholder="Data:" 
-                 className={`sm:w-1/3 transition-all ${data.checked !== 'sim' ? 'opacity-30 cursor-not-allowed bg-slate-50' : 'bg-white shadow-sm focus:ring-emerald-500/20'}`}
+                 aria-label={`${title} - Data`}
+                 className="sm:w-1/3 bg-card"
                  value={data.date || ""}
                  onChange={(e) => updateField(category, itemKey, 'date', e.target.value)}
                  disabled={data.checked !== 'sim'}
@@ -480,7 +533,8 @@ export default function AdmissaoEnfermagemTab() {
                <Input 
                  type="text" 
                  placeholder="Observações:" 
-                 className={`flex-1 transition-all ${data.checked !== 'sim' ? 'opacity-30 cursor-not-allowed bg-slate-50' : 'bg-white shadow-sm focus:ring-emerald-500/20'}`}
+                 aria-label={`${title} - Observações`}
+                 className="flex-1 bg-card"
                  value={data.details || ""}
                  onChange={(e) => updateField(category, itemKey, 'details', e.target.value)}
                  disabled={data.checked !== 'sim'}
@@ -490,7 +544,8 @@ export default function AdmissaoEnfermagemTab() {
             <Input 
               type="text" 
               placeholder={detailsLabel} 
-               className={`w-full transition-all ${data.checked !== 'sim' ? 'opacity-30 cursor-not-allowed bg-slate-50' : 'bg-white shadow-sm focus:ring-emerald-500/20'}`}
+                 aria-label={`${title} - ${detailsLabel}`}
+               className="w-full bg-card"
               value={data.details}
               onChange={(e) => updateField(category, itemKey, 'details', e.target.value)}
               disabled={data.checked !== 'sim'}
@@ -501,266 +556,306 @@ export default function AdmissaoEnfermagemTab() {
     )
   }
 
+  const fichaDe = (p: any) => admissions.find(a => String(a.patient_id) === String(p.id) || (a.prontuario && a.prontuario === p.prontuario))
+
   if (view === "list") {
+    // Contagens da data filtrada, com os dados já carregados
+    const dataFiltro = filterDate ? filterDate.split('-').reverse().join('/') : ""
+    const doDia = patients.filter(p => !dataFiltro || p.data === dataFiltro)
+    const lancadosDia = doDia.filter(p => admissions.some(a => String(a.patient_id) === String(p.id) || (a.prontuario && a.prontuario === p.prontuario))).length
+
     return (
-      <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-24">
-        <div className="flex flex-col md:flex-row md:justify-between md:items-center bg-white/50 backdrop-blur-xl p-6 rounded-[2rem] border border-slate-100 shadow-sm gap-4">
-           <div>
-             <h2 className="text-2xl font-black text-slate-800 tracking-tight">Pacientes Internados</h2>
-             <p className="text-sm font-bold tracking-widest text-slate-400 uppercase">Selecione para Admissão de Enfermagem</p>
-           </div>
-           
-           <div className="flex bg-white shadow-sm border border-border/40 p-1 pl-4 rounded-[1.5rem] items-center gap-3 w-full md:w-auto overflow-hidden text-sm">
-             <span className="font-bold text-slate-400 text-xs uppercase tracking-wider whitespace-nowrap">Filtros:</span>
-             <Input 
-               type="date" 
-               className="border-none bg-transparent shadow-none w-36 font-bold text-slate-600 focus-visible:ring-0 p-0" 
-               value={filterDate}
-               onChange={e => setFilterDate(e.target.value)}
-             />
-             <div className="w-[1px] h-6 bg-slate-200"></div>
-             <select 
-                className="bg-transparent border-none font-bold text-slate-600 focus:outline-none focus:ring-0 appearance-none pr-4 cursor-pointer"
-                value={filterStatus}
-                onChange={e => setFilterStatus(e.target.value as any)}
-             >
-                <option value="todos">Todos os Status</option>
-                <option value="nao_lancado">Não Lançados</option>
-                <option value="lancado">Lançados</option>
-             </select>
-           </div>
-        </div>
-        
-        <Card className="rounded-[2rem] shadow-xl border-slate-100 overflow-hidden glass-card">
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader className="bg-slate-50/50">
-                <TableRow>
-                  <TableHead className="font-bold py-4 pl-6">Data / Horário</TableHead>
-                  <TableHead className="font-bold py-4">Nome do Paciente</TableHead>
-                  <TableHead className="font-bold py-4">Prontuário</TableHead>
-                  <TableHead className="font-bold py-4">Status</TableHead>
-                  <TableHead className="font-bold py-4 text-right pr-6">Ações</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredPatients.length === 0 ? (
-                  <TableRow><TableCell colSpan={5} className="text-center py-8 text-slate-500 font-bold">Nenhuma internação encontrada para este filtro.</TableCell></TableRow>
-                ) : (
-                  filteredPatients.map(p => {
-                    const obj = admissions.find(a => String(a.patient_id) === String(p.id) || (a.prontuario && a.prontuario === p.prontuario))
-                    const isLancado = !!obj
-                    return (
-                      <TableRow key={p.id} className="hover:bg-slate-50/50 transition-colors">
-                        <TableCell className="pl-6">
-                           <div className="flex flex-col">
-                             <span className="font-black text-slate-700">{p.data}</span>
-                             <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">{p.horario}</span>
-                           </div>
-                        </TableCell>
-                        <TableCell>
-                           <div className="flex flex-col">
-                             <span className="font-black text-slate-800 uppercase text-xs">{p.paciente}</span>
-                             <span className="text-[10px] text-slate-400 uppercase tracking-wider font-bold mt-1">CPF: {p.cpf || "S/N"} • SUS: {p.sus || "S/N"}</span>
-                           </div>
-                        </TableCell>
-                        <TableCell>
-                           <Badge variant="outline" className="font-mono text-xs">{p.prontuario || "S/N"}</Badge>
-                        </TableCell>
-                        <TableCell>
-                           {isLancado ? (
-                             <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100 border-none">Lançado</Badge>
-                           ) : (
-                             <Badge className="bg-slate-100 text-slate-500 hover:bg-slate-100 border-none">Não Lançado</Badge>
-                           )}
-                        </TableCell>
-                        <TableCell className="text-right pr-6">
-                           {isLancado ? (
-                              <div className="flex items-center justify-end gap-2">
-                                <Button size="sm" variant="outline" onClick={() => handleEditar(p, obj)} className="h-8 rounded-[1rem] font-bold text-xs border-slate-200 text-slate-600 hover:bg-slate-50 gap-2">
-                                  Editar
-                                </Button>
-                                <Button size="sm" onClick={() => handleImprimir(p, obj)} className="h-8 rounded-[1rem] font-bold text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200 gap-2">
-                                  <Printer className="h-4 w-4" /> PDF
-                                </Button>
-                                <Button size="sm" variant="ghost" onClick={() => handleExcluir(obj)} className="h-8 w-8 p-0 rounded-full text-red-400 hover:text-red-600 hover:bg-red-50 transition-colors">
-                                  <Trash2 className="h-4 w-4" />
-                                </Button>
-                              </div>
-                           ) : (
-                              <Button size="sm" onClick={() => handleRegistrar(p)} className="h-8 rounded-[1rem] font-black uppercase text-[10px] tracking-wider bg-emerald-500 hover:bg-emerald-600 shadow-md shadow-emerald-500/20 gap-2">
-                                <FileText className="h-4 w-4" /> Registrar Admissão
-                              </Button>
-                           )}
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })
-                )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+      <div className="space-y-4">
+        <Grade>
+        <Bloco largura={4} className="md:col-span-12 xl:col-span-4 xl:order-2 xl:sticky xl:top-20">
+          <Secao icon={ICONES.internacoes} titulo={filterDate ? "Internações na data" : "Internações"} detalhe="Toque em um número para filtrar">
+            {!carregandoAdm && !erroAdm ? (
+              <FaixaStatus
+                rotulo="Filtrar por status"
+                itens={[
+                  { titulo: "Sem admissão", valor: doDia.length - lancadosDia, icon: ICONES.pendente, ativo: filterStatus === "nao_lancado", onClick: () => setFilterStatus("nao_lancado") },
+                  { titulo: "Admissões lançadas", valor: lancadosDia, icon: ICONES.concluido, ativo: filterStatus === "lancado", onClick: () => setFilterStatus("lancado") },
+                  { titulo: "Todas", valor: doDia.length, icon: ICONES.internacoes, ativo: filterStatus === "todos", onClick: () => setFilterStatus("todos") },
+                ]}
+              />
+            ) : <p className="text-sm text-muted-foreground">{erroAdm ? "Contagens indisponíveis." : "Carregando..."}</p>}
+          </Secao>
+        </Bloco>
+        <Bloco largura={8}>
+        <Secao icon={ICONES.formulario} titulo="Pacientes internados" detalhe={`${filteredPatients.length} na lista`} acao={
+          <div className="flex flex-wrap items-center gap-2">
+             <label className="flex items-center gap-2 text-sm font-medium text-secondary-foreground">
+               Data
+               <Input
+                 type="date"
+                 className="w-40 rounded-full bg-muted border-transparent"
+                 value={filterDate}
+                 onChange={e => setFilterDate(e.target.value)}
+               />
+             </label>
+             <label className="flex items-center gap-2 text-sm font-medium text-secondary-foreground">
+               Status
+               <select
+                  className={cn(campoSelect, "rounded-full")}
+                  value={filterStatus}
+                  onChange={e => setFilterStatus(e.target.value as any)}
+               >
+                  <option value="todos">Todos os status</option>
+                  <option value="nao_lancado">Não lançados</option>
+                  <option value="lancado">Lançados</option>
+               </select>
+             </label>
+          </div>
+        }>
+        <Listagem
+          rotulo="Internações para admissão de enfermagem"
+          className="-mx-5 -mb-5 rounded-none border-0 border-t"
+          itens={erroAdm || carregandoAdm && admissions.length === 0 ? [] : filteredPatients}
+          chave={(p) => String(p.id)}
+          nome={(p) => p.paciente || "Paciente sem nome"}
+          meta={(p) => `Pront. ${p.prontuario || "S/N"} • CPF: ${p.cpf || "S/N"} • SUS: ${p.sus || "S/N"}`}
+          ordenarPorNome
+          colunas={[{ id: "horario", titulo: "Horário", valor: (p) => p.horario, celula: (p) => <><span className="block font-semibold text-foreground">{p.horario || "--:--"}</span><span className="block text-xs text-muted-foreground">{p.data}</span></> }]}
+          status={(p) => fichaDe(p) ? { rotulo: "Lançado", tom: "sucesso" } : { rotulo: "Não lançado", tom: "neutro" }}
+          acoes={(p) => {
+            const obj = fichaDe(p)
+            if (!obj) return []
+            return [
+              { rotulo: "Editar", icon: Pencil, ocupado: abrindoId === String(p.id), desabilitado: !!abrindoId, onClick: () => handleEditar(p, obj) },
+              { rotulo: "PDF", icon: Printer, ocupado: imprimindoId === String(obj.id), desabilitado: !!imprimindoId, onClick: () => handleImprimir(p, obj) },
+              { rotulo: "Excluir", icon: Trash2, perigo: true, ocupado: excluindoId === String(obj.id), desabilitado: !!excluindoId, onClick: () => handleExcluir(obj) },
+            ]
+          }}
+          acoesExtras={(p) => !fichaDe(p) && (
+            <Button size="sm" className="h-9" onClick={() => handleRegistrar(p)}>
+              <FileText aria-hidden /> Registrar admissão
+            </Button>
+          )}
+          destaque={destaque}
+          porPagina={15}
+          chaveFiltro={`${filterDate}|${filterStatus}`}
+          carregando={carregandoAdm || isLoading}
+          erro={erroAdm}
+          onTentarNovamente={() => setRecarga(n => n + 1)}
+          vazio={{
+            titulo: "Nenhuma internação encontrada para este filtro.",
+            icon: ICONES.internacoes,
+            filtros: [filterDate ? `Data: ${filterDate.split('-').reverse().join('/')}` : "", filterStatus === "lancado" ? "Lançados" : filterStatus === "nao_lancado" ? "Não lançados" : ""].filter(Boolean),
+            acao: filterDate || filterStatus !== "todos" ? { rotulo: "Ver todas as internações", onClick: () => { setFilterDate(""); setFilterStatus("todos") } } : undefined,
+          }}
+        />
+        </Secao>
+        </Bloco>
+        </Grade>
       </div>
     )
   }
 
   if (view === "form") {
+    const soma = (o: Record<string, string>) => Object.values(o).reduce((t, v) => t + parseInt(v), 0)
+    const comorbidadesSim = Object.entries({
+      hipertensao: "Hipertensão", diabetes: "Diabetes", doenca_renal: "Doença renal", dialitico: "Dialítico", cardiopata: "Cardiopata",
+      doenca_respiratoria: "Respiratória crônica", doenca_hepatica: "Hepática crônica", convulsoes: "Convulsões", cancer: "Câncer",
+      cateterismo: "Cateterismo prévio", cirurgias: "Cirurgias anteriores", alergias: "Alergias", outras: "Outras",
+    }).filter(([k]) => (formData.comorbidades as any)?.[k]?.checked === 'sim')
+    const vitais = Object.entries(formData.sinais_vitais).filter(([, v]) => v)
+    const secoes = [
+      { id: "adm-identificacao", rotulo: "Identificação", icon: ICONES.paciente },
+      { id: "adm-antecedentes", rotulo: "Antecedentes", icon: ICONES.historico },
+      { id: "adm-dispositivos", rotulo: "Dispositivos", icon: Key },
+      { id: "adm-exame", rotulo: "Exame físico", icon: ICONES.atividade },
+      { id: "adm-escalas", rotulo: "Escalas", icon: ICONES.grafico },
+      { id: "adm-evolucao", rotulo: "Evolução", icon: ICONES.documento },
+    ]
+
     return (
-      <div className="space-y-6 animate-in slide-in-from-bottom-4 duration-500 pb-24">
+      <div className="space-y-4" onChange={() => setAlterado(true)}>
         
         {/* Form Header with Back Button */}
-        <div className="sticky top-4 z-40 bg-white/80 backdrop-blur-xl rounded-[2rem] p-4 shadow-xl border border-slate-100/50 flex flex-col md:flex-row justify-between items-center gap-4 mb-8">
-          <div className="flex items-center gap-4 w-full">
-             <Button variant="ghost" onClick={() => setView("list")} className="rounded-xl h-12 w-12 p-0 border border-slate-200 hover:bg-slate-100 text-slate-500 shrink-0 shadow-sm">
-               <ArrowLeft className="h-5 w-5" />
-             </Button>
-             <div className="flex-1">
-                <p className="text-[10px] font-black tracking-widest text-slate-400 uppercase">Nova Admissão de Enfermagem</p>
-                <h2 className="text-lg font-black text-slate-800 uppercase tracking-tight line-clamp-1">{formData.patient_name || "Paciente Vazio"}</h2>
-             </div>
-             
-             <Button onClick={() => setView("list")} variant="outline" className="h-10 rounded-xl font-bold text-xs">
-               Cancelar
-             </Button>
+        <div className="sticky top-20 z-20 flex flex-wrap items-center gap-3 rounded-3xl border border-border/60 bg-card p-3">
+          <Button variant="outline" size="icon" className="rounded-full" aria-label="Voltar para a lista" onClick={voltar}>
+            <ArrowLeft aria-hidden />
+          </Button>
+          <Selo icon={ICONES.paciente} className="hidden sm:grid" />
+          <div className="min-w-0 flex-1 basis-40">
+            <p className="text-xs text-muted-foreground">{currentAdmissionId ? "Editar admissão de enfermagem" : "Nova admissão de enfermagem"}</p>
+            <h2 className="text-base font-semibold text-foreground line-clamp-1">{formData.patient_name || "Paciente sem nome"}</h2>
           </div>
-          
-          <div className="flex items-center gap-3 shrink-0">
-            <Button 
-              onClick={() => handleImprimir({ id: formData.patient_id, prontuario: formData.prontuario }, { id: currentAdmissionId })}
-              disabled={!currentAdmissionId}
-              variant="outline" 
-              className="h-14 rounded-[1.5rem] font-black uppercase tracking-widest text-[10px] border-indigo-200 text-indigo-700 hover:bg-indigo-50 hover:border-indigo-300 px-6 transition-all disabled:opacity-50"
-            >
-              <Printer className="h-4 w-4 md:mr-2" /> 
-              <span className="hidden md:inline">Imprimir / PDF</span>
-            </Button>
-
-            <Button 
-              onClick={handleSubmit} 
-              disabled={isSaving || success || !formData.patient_name}
-              className="h-14 rounded-[1.5rem] font-black uppercase tracking-widest text-[10px] bg-emerald-500 hover:bg-emerald-600 shadow-xl shadow-emerald-500/30 px-8 disabled:opacity-50 transition-all hover:scale-[1.02] active:scale-[0.98]"
-            >
-              {isSaving ? <Activity className="h-4 w-4 animate-spin md:mr-2" /> : 
-               success ? <CheckCircle2 className="h-4 w-4 md:mr-2" /> : 
-               <Save className="h-4 w-4 md:mr-2" />}
-              <span className="hidden md:inline">{success ? "Salvo com sucesso" : "Registrar Admissão"}</span>
-              <span className="md:hidden">{success ? "Salvo" : "Salvar"}</span>
-            </Button>
-          </div>
+          <BotaoOcupado ocupado={isSaving} onClick={handleSubmit} disabled={success || !formData.patient_name} className="rounded-full">
+            {success ? <CheckCircle2 aria-hidden /> : <Save aria-hidden />}
+            {success ? "Salvo" : "Salvar"}
+          </BotaoOcupado>
+            <nav aria-label="Seções da ficha" className="flex w-full gap-2 overflow-x-auto no-scrollbar p-0.5">
+              {secoes.map(({ id, rotulo, icon: Icon }) => (
+                <button key={id} type="button" onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth" })} className={cn("flex h-9 shrink-0 items-center gap-2 rounded-full bg-muted px-4 text-xs font-medium text-foreground hover:bg-brand-soft", FOCO)}>
+                  <Icon aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />{rotulo}
+                </button>
+              ))}
+            </nav>
         </div>
 
-      <div className="max-w-5xl mx-auto space-y-8">
+      <Grade>
+        <Bloco largura={8}>
         {/* Identificação Card */}
-        <Card className="rounded-[2rem] border-slate-100 shadow-lg overflow-hidden glass-card">
-          <div className="bg-slate-50/80 px-8 py-5 border-b border-border/40 flex items-center gap-3">
-             <div className="p-2 rounded-xl bg-blue-500/10 text-blue-600">
-               <User className="h-5 w-5" />
-             </div>
-             <div>
-               <h3 className="font-space font-bold tracking-tight text-lg text-slate-800">Identificação do Paciente</h3>
-               <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Dados cadastrais gerais</p>
-             </div>
+        <span id="adm-identificacao" className="block scroll-mt-52 !my-0" />
+        <Card className="rounded-3xl shadow-none border-border/60 overflow-hidden gap-0 py-0">
+          <div className="px-4 sm:px-5 py-3 border-b">
+               <h3 className="flex items-center gap-2 text-base font-semibold text-foreground"><User aria-hidden className="h-8 w-8 shrink-0 rounded-lg bg-brand-soft p-2 text-brand-strong" />Identificação do Paciente</h3>
+               <p className="text-xs text-muted-foreground">Dados cadastrais gerais</p>
           </div>
-          <CardContent className="p-8">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              <div className="space-y-2 col-span-1 md:col-span-2 text-sm font-semibold">
-                <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider ml-1">Nome Completo</label>
-                <Input value={formData.patient_name} onChange={e => setFormData({...formData, patient_name: e.target.value.toUpperCase()})} className="bg-slate-50 border-none font-bold uppercase shadow-inner h-12 rounded-xl focus:bg-white" />
+          <CardContent className="p-4 sm:p-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="space-y-2 col-span-1 md:col-span-2">
+                <label className="text-sm font-medium text-secondary-foreground">Nome Completo</label>
+                <Input aria-label="Nome Completo" aria-invalid={!formData.patient_name} value={formData.patient_name} onChange={e => setFormData({...formData, patient_name: e.target.value.toUpperCase()})} className="h-10 bg-card" />
+                {!formData.patient_name && <p role="alert" className="text-xs font-medium text-destructive">Informe o nome para poder salvar a ficha.</p>}
               </div>
-              <div className="space-y-2 text-sm font-semibold">
-                <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider ml-1">Prontuário</label>
+              <div className="space-y-2">
+                <label className="text-sm font-medium text-secondary-foreground">Prontuário</label>
                 <div className="relative">
-                  <Hash className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                  <Input value={formData.prontuario} onChange={e => setFormData({...formData, prontuario: e.target.value})} className="pl-9 bg-slate-50 border-none font-bold shadow-inner h-12 rounded-xl focus:bg-white" />
+                  <Hash className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input value={formData.prontuario} onChange={e => setFormData({...formData, prontuario: e.target.value})} className="pl-9 h-10 bg-card" />
                 </div>
               </div>
-              <div className="space-y-2 col-span-1 md:col-span-2 text-sm font-semibold">
-                <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider ml-1">Nome Social</label>
-                <Input value={formData.social_name} onChange={e => setFormData({...formData, social_name: e.target.value.toUpperCase()})} className="bg-slate-50 border-none font-bold uppercase shadow-inner h-12 rounded-xl focus:bg-white" />
+              <div className="space-y-2 col-span-1 md:col-span-2">
+                <label className="text-sm font-medium text-secondary-foreground">Nome Social</label>
+                <Input value={formData.social_name} onChange={e => setFormData({...formData, social_name: e.target.value.toUpperCase()})} className="h-10 bg-card" />
               </div>
-               <div className="space-y-2 text-sm font-semibold">
-                <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider ml-1">Sexo</label>
-                <Input value={formData.sexo} onChange={e => setFormData({...formData, sexo: e.target.value.toUpperCase()})} className="bg-slate-50 border-none font-bold uppercase shadow-inner h-12 rounded-xl focus:bg-white" />
+               <div className="space-y-2">
+                <label className="text-sm font-medium text-secondary-foreground">Sexo</label>
+                <Input value={formData.sexo} onChange={e => setFormData({...formData, sexo: e.target.value.toUpperCase()})} className="h-10 bg-card" />
               </div>
-               <div className="space-y-2 text-sm font-semibold">
-                <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider ml-1">Data Nascimento</label>
+               <div className="space-y-2">
+                <label className="text-sm font-medium text-secondary-foreground">Data Nascimento</label>
                  <div className="relative">
-                  <CalendarDays className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                  <Input type="date" value={formData.data_nascimento} onChange={e => setFormData({...formData, data_nascimento: e.target.value})} className="pl-9 bg-slate-50 border-none font-bold shadow-inner h-12 rounded-xl focus:bg-white text-slate-600" />
+                  <CalendarDays className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input type="date" value={formData.data_nascimento} onChange={e => setFormData({...formData, data_nascimento: e.target.value})} className="pl-9 h-10 bg-card" />
                 </div>
               </div>
-               <div className="space-y-2 text-sm font-semibold">
-                <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider ml-1">Idade Automática</label>
-                <Input value={formData.idade ? `${formData.idade} anos` : ""} readOnly placeholder="--" className="bg-slate-100 border-none font-black shadow-none h-12 rounded-xl text-slate-600 cursor-not-allowed" />
+               <div className="space-y-2">
+                <label className="text-sm font-medium text-secondary-foreground">Idade Automática</label>
+                <Input value={formData.idade ? `${formData.idade} anos` : ""} readOnly placeholder="--" className="h-10 bg-muted cursor-not-allowed" />
               </div>
-               <div className="space-y-2 text-sm font-semibold">
-                <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider ml-1">Hora da Admissão</label>
+               <div className="space-y-2">
+                <label className="text-sm font-medium text-secondary-foreground">Hora da Admissão</label>
                 <div className="relative">
-                  <Clock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                  <Input type="time" value={formData.hora_admissao} onChange={e => setFormData({...formData, hora_admissao: e.target.value})} className="pl-9 bg-slate-50 border-none font-bold shadow-inner h-12 rounded-xl focus:bg-white text-slate-600" />
+                  <Clock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input type="time" value={formData.hora_admissao} onChange={e => setFormData({...formData, hora_admissao: e.target.value})} className="pl-9 h-10 bg-card" />
                 </div>
               </div>
             </div>
 
-            <div className="mt-6 pt-6 border-t border-border/40 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-              <div className="space-y-2 col-span-1 md:col-span-2 text-sm font-semibold">
-                <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider ml-1 text-red-500">Diagnóstico Médico</label>
-                <Input value={formData.diagnostico_medico} onChange={e => setFormData({...formData, diagnostico_medico: e.target.value.toUpperCase()})} placeholder="Motivo da internação" className="bg-red-50/50 border-red-100 text-red-900 font-bold uppercase shadow-inner h-12 rounded-xl focus:bg-red-50 focus:ring-red-500/20" />
+            <div className="mt-4 pt-4 border-t grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="space-y-2 col-span-1 md:col-span-2">
+                <label className="text-sm font-medium text-secondary-foreground">Diagnóstico Médico</label>
+                <Input value={formData.diagnostico_medico} onChange={e => setFormData({...formData, diagnostico_medico: e.target.value.toUpperCase()})} placeholder="Motivo da internação" className="h-10 bg-card" />
               </div>
-              <div className="space-y-2 text-sm font-semibold">
-                <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider ml-1">Peso Estimado</label>
+              <div className="space-y-2">
+                <label className="text-sm font-medium text-secondary-foreground">Peso Estimado</label>
                 <div className="relative">
-                  <Input type="number" step="0.1" placeholder="Ex: 75.5" value={formData.peso} onChange={e => setFormData({...formData, peso: e.target.value})} className="bg-slate-50 border-none font-bold shadow-inner h-12 rounded-xl focus:bg-white pr-10" />
-                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[10px] font-black text-slate-400 uppercase">Kg</span>
+                  <Input type="number" step="0.1" placeholder="Ex: 75.5" value={formData.peso} onChange={e => setFormData({...formData, peso: e.target.value})} className="h-10 bg-card pr-10" />
+                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">Kg</span>
                 </div>
               </div>
-              <div className="space-y-2 text-sm font-semibold">
-                <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider ml-1">Altura</label>
+              <div className="space-y-2">
+                <label className="text-sm font-medium text-secondary-foreground">Altura</label>
                 <div className="relative">
-                  <Input type="number" step="0.01" placeholder="Ex: 1.75" value={formData.altura} onChange={e => setFormData({...formData, altura: e.target.value})} className="bg-slate-50 border-none font-bold shadow-inner h-12 rounded-xl focus:bg-white pr-10" />
-                   <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[10px] font-black text-slate-400 uppercase">M</span>
+                  <Input type="number" step="0.01" placeholder="Ex: 1.75" value={formData.altura} onChange={e => setFormData({...formData, altura: e.target.value})} className="h-10 bg-card pr-10" />
+                   <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">M</span>
                 </div>
               </div>
             </div>
 
-            <div className="mt-6 pt-6 border-t border-border/40">
-               <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider ml-1 mb-3 block">Estado de Jejum</label>
-               <div className="flex flex-wrap items-center gap-4 bg-slate-50 p-4 rounded-2xl shadow-inner">
-                 <label className="flex items-center gap-2 cursor-pointer group">
-                    <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all ${formData.jejum_status === 'sim' ? 'border-amber-500 bg-amber-50 border-[6px]' : 'border-slate-300 bg-white group-hover:border-slate-400'}`} />
-                    <input type="radio" value="sim" className="hidden" checked={formData.jejum_status === 'sim'} onChange={e => setFormData({...formData, jejum_status: e.target.value})} />
-                    <span className="text-sm font-bold text-slate-600">Sim, a partir das:</span>
+            <div className="mt-4 pt-4 border-t">
+               <label className="text-sm font-medium text-secondary-foreground block mb-2">Estado de Jejum</label>
+               <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+                 <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" value="sim" className={cn("h-4 w-4 accent-foreground", FOCO)} checked={formData.jejum_status === 'sim'} onChange={e => setFormData({...formData, jejum_status: e.target.value})} />
+                    <span className="text-sm text-foreground">Sim, a partir das:</span>
                   </label>
-                  <Input type="time" className="w-32 h-10 bg-white shadow-sm border-none font-bold rounded-xl" value={formData.jejum_inicio} onChange={e => setFormData({...formData, jejum_inicio: e.target.value})} disabled={formData.jejum_status !== 'sim'} />
-                  <span className="text-xs font-bold text-slate-400 uppercase mr-4">Horas</span>
+                  <Input type="time" className="w-32 h-10 bg-card" value={formData.jejum_inicio} onChange={e => setFormData({...formData, jejum_inicio: e.target.value})} disabled={formData.jejum_status !== 'sim'} />
+                  <span className="text-xs text-muted-foreground mr-4">horas</span>
 
-                  <label className="flex items-center gap-2 cursor-pointer group mr-4">
-                    <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all ${formData.jejum_status === 'nao' ? 'border-emerald-500 bg-emerald-50 border-[6px]' : 'border-slate-300 bg-white group-hover:border-slate-400'}`} />
-                    <input type="radio" value="nao" className="hidden" checked={formData.jejum_status === 'nao'} onChange={e => setFormData({...formData, jejum_status: e.target.value})} />
-                    <span className="text-sm font-bold text-slate-600">Alimentado (Não)</span>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" value="nao" className={cn("h-4 w-4 accent-foreground", FOCO)} checked={formData.jejum_status === 'nao'} onChange={e => setFormData({...formData, jejum_status: e.target.value})} />
+                    <span className="text-sm text-foreground">Alimentado (Não)</span>
                   </label>
 
-                  <label className="flex items-center gap-2 cursor-pointer group">
-                    <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all ${formData.jejum_status === 'nao_se_aplica' ? 'border-slate-500 bg-slate-100 border-[6px]' : 'border-slate-300 bg-white group-hover:border-slate-400'}`} />
-                    <input type="radio" value="nao_se_aplica" className="hidden" checked={formData.jejum_status === 'nao_se_aplica'} onChange={e => setFormData({...formData, jejum_status: e.target.value})} />
-                    <span className="text-sm font-bold text-slate-600">Não se aplica</span>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" value="nao_se_aplica" className={cn("h-4 w-4 accent-foreground", FOCO)} checked={formData.jejum_status === 'nao_se_aplica'} onChange={e => setFormData({...formData, jejum_status: e.target.value})} />
+                    <span className="text-sm text-foreground">Não se aplica</span>
                   </label>
                </div>
             </div>
           </CardContent>
         </Card>
+        </Bloco>
 
+        <Bloco largura={4} className="md:col-span-12 xl:col-span-4 max-xl:order-last">
+          <Card className="rounded-3xl shadow-none border-border/60 gap-4 p-4">
+            <div className="flex items-center gap-3">
+              <Selo icon={ICONES.formulario} />
+              <h3 className="text-base font-semibold text-foreground">Resumo da admissão</h3>
+            </div>
+            <FaixaStatus
+              rotulo="Escalas"
+              itens={[
+                { titulo: "Morse (pts)", valor: soma(formData.escalas.morse) },
+                { titulo: "Braden (pts)", valor: soma(formData.escalas.braden) },
+              ]}
+            />
+            <dl className="grid grid-cols-2 gap-3 border-t pt-3">
+              {[
+                ["Prontuário", formData.prontuario],
+                ["Idade", formData.idade ? `${formData.idade} anos` : ""],
+                ["Jejum", formData.jejum_status === 'sim' ? `Sim ${formData.jejum_inicio}` : formData.jejum_status === 'nao' ? "Alimentado" : "Não se aplica"],
+                ["Admissão", formData.hora_admissao],
+              ].map(([rotulo, valor]) => (
+                <div key={rotulo} className="min-w-0">
+                  <dt className="text-xs text-muted-foreground">{rotulo}</dt>
+                  <dd className="text-sm font-medium text-foreground tabular-nums break-words">{valor || "—"}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="border-t pt-3">
+              <p className="mb-2 text-xs text-muted-foreground">Comorbidades marcadas ({comorbidadesSim.length})</p>
+              {comorbidadesSim.length === 0 ? <p className="text-sm text-muted-foreground">Nenhuma marcada.</p> : (
+                <ul className="flex flex-wrap gap-1.5">
+                  {comorbidadesSim.map(([k, nome]) => <li key={k} className="rounded-full border bg-muted px-2.5 py-1 text-xs font-medium text-foreground">{nome}</li>)}
+                </ul>
+              )}
+            </div>
+            {vitais.length > 0 && (
+              <ul className="grid grid-cols-3 gap-2 border-t pt-3">
+                {vitais.map(([k, v]) => <li key={k} className="rounded-lg bg-muted p-2 text-center"><span className="block text-xs text-muted-foreground">{k === "spo2" ? "SPO2" : k.toUpperCase()}</span><span className="block text-sm font-semibold text-foreground tabular-nums break-words">{v}</span></li>)}
+              </ul>
+            )}
+            <div className="flex flex-col gap-2 border-t pt-3">
+              <BotaoOcupado ocupado={isSaving} onClick={handleSubmit} disabled={success || !formData.patient_name} size="lg">
+                {success ? <CheckCircle2 aria-hidden /> : <Save aria-hidden />}
+                {success ? "Salvo com sucesso!" : currentAdmissionId ? "Salvar alterações" : "Registrar admissão"}
+              </BotaoOcupado>
+              <BotaoOcupado
+                ocupado={!!imprimindoId}
+                textoOcupado="Gerando PDF..."
+                onClick={() => handleImprimir({ id: formData.patient_id, prontuario: formData.prontuario }, { id: currentAdmissionId })}
+                disabled={!currentAdmissionId}
+                variant="outline"
+              >
+                <Printer aria-hidden /> Imprimir / PDF
+              </BotaoOcupado>
+              <Button onClick={voltar} variant="ghost">Cancelar</Button>
+            </div>
+          </Card>
+        </Bloco>
+
+        <Bloco largura={7} className="xl:col-span-7">
         {/* Antecedentes Pessoais (Comorbidades) */}
-        <Card className="rounded-[2rem] border-slate-100 shadow-lg overflow-hidden glass-card">
-          <div className="bg-red-50/50 px-8 py-5 border-b border-red-100/50 flex items-center gap-3">
-             <div className="p-2 rounded-xl bg-red-500/10 text-red-600">
-               <Activity className="h-5 w-5" />
-             </div>
-             <div>
-               <h3 className="font-space font-bold tracking-tight text-lg text-slate-800">Antecedentes Pessoais</h3>
-               <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Comorbidades e histórico de saúde</p>
-             </div>
+        <span id="adm-antecedentes" className="block scroll-mt-52 !my-0" />
+        <Card className="rounded-3xl shadow-none border-border/60 overflow-hidden gap-0 py-0">
+          <div className="px-4 sm:px-5 py-3 border-b">
+               <h3 className="flex items-center gap-2 text-base font-semibold text-foreground"><Activity aria-hidden className="h-8 w-8 shrink-0 rounded-lg bg-brand-soft p-2 text-brand-strong" />Antecedentes Pessoais</h3>
+               <p className="text-xs text-muted-foreground">Comorbidades e histórico de saúde</p>
           </div>
           <div className="flex flex-col">
             {renderRow("Hipertensão", "comorbidades", "hipertensao", "Medicação em uso")}
@@ -778,17 +873,15 @@ export default function AdmissaoEnfermagemTab() {
             {renderRow("Outras comorbidades", "comorbidades", "outras", "Quais outras?")}
           </div>
         </Card>
+        </Bloco>
+
+        <Bloco largura={5} className="xl:col-span-5">
 
         {/* Medicações Uso Continuo */}
-        <Card className="rounded-[2rem] border-slate-100 shadow-lg overflow-hidden glass-card">
-          <div className="bg-blue-50/50 px-8 py-5 border-b border-blue-100/50 flex items-center gap-3">
-             <div className="p-2 rounded-xl bg-blue-500/10 text-blue-600">
-               <Droplet className="h-5 w-5" />
-             </div>
-             <div>
-               <h3 className="font-space font-bold tracking-tight text-lg text-slate-800">Uso Contínuo</h3>
-               <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Medicações regulares</p>
-             </div>
+        <Card className="rounded-3xl shadow-none border-border/60 overflow-hidden gap-0 py-0">
+          <div className="px-4 sm:px-5 py-3 border-b">
+               <h3 className="flex items-center gap-2 text-base font-semibold text-foreground"><Droplet aria-hidden className="h-8 w-8 shrink-0 rounded-lg bg-brand-soft p-2 text-brand-strong" />Uso Contínuo</h3>
+               <p className="text-xs text-muted-foreground">Medicações regulares</p>
           </div>
           <div className="flex flex-col">
             {renderRow("Anticoagulantes", "medicacoes_continuas", "anticoagulantes", "Qual anticoagulante?")}
@@ -797,17 +890,12 @@ export default function AdmissaoEnfermagemTab() {
         </Card>
 
         {/* Historico Familiar e Habitos */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-           <Card className="rounded-[2rem] border-slate-100 shadow-lg overflow-hidden glass-card">
-              <div className="bg-purple-50/50 px-8 py-5 border-b border-purple-100/50 flex items-center gap-3">
-                <div className="p-2 rounded-xl bg-purple-500/10 text-purple-600">
-                  <Users className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="font-space font-bold tracking-tight text-lg text-slate-800">Histórico Familiar</h3>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Genética</p>
-                </div>
-              </div>
+        <div className="grid grid-cols-1 gap-4 items-start">
+           <Card className="rounded-3xl shadow-none border-border/60 overflow-hidden gap-0 py-0">
+              <div className="px-4 sm:px-5 py-3 border-b">
+               <h3 className="flex items-center gap-2 text-base font-semibold text-foreground"><Users aria-hidden className="h-8 w-8 shrink-0 rounded-lg bg-brand-soft p-2 text-brand-strong" />Histórico Familiar</h3>
+               <p className="text-xs text-muted-foreground">Genética</p>
+          </div>
               <div className="flex flex-col">
                 {renderRow("Hipertensão", "historico_familiar", "hipertensao", "Quem (Grau)?")}
                 {renderRow("Diabetes", "historico_familiar", "diabetes", "Quem (Grau)?")}
@@ -816,16 +904,11 @@ export default function AdmissaoEnfermagemTab() {
               </div>
            </Card>
 
-           <Card className="rounded-[2rem] border-slate-100 shadow-lg overflow-hidden glass-card">
-              <div className="bg-amber-50/50 px-8 py-5 border-b border-amber-100/50 flex items-center gap-3">
-                <div className="p-2 rounded-xl bg-amber-500/10 text-amber-600">
-                  <Activity className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="font-space font-bold tracking-tight text-lg text-slate-800">Hábitos de Vida</h3>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Riscos</p>
-                </div>
-              </div>
+           <Card className="rounded-3xl shadow-none border-border/60 overflow-hidden gap-0 py-0">
+              <div className="px-4 sm:px-5 py-3 border-b">
+               <h3 className="flex items-center gap-2 text-base font-semibold text-foreground"><Activity aria-hidden className="h-8 w-8 shrink-0 rounded-lg bg-brand-soft p-2 text-brand-strong" />Hábitos de Vida</h3>
+               <p className="text-xs text-muted-foreground">Riscos</p>
+          </div>
               <div className="flex flex-col">
                 {renderRow("Tabagista", "habitos_vida", "tabagista", "Quanto tempo / quant?")}
                 {renderRow("Etilista", "habitos_vida", "etilista", "Frequência?")}
@@ -835,15 +918,14 @@ export default function AdmissaoEnfermagemTab() {
         </div>
 
         {/* Dispositivos */}
-        <Card className="rounded-[2rem] border-slate-100 shadow-lg overflow-hidden glass-card">
-          <div className="bg-cyan-50/50 px-8 py-5 border-b border-cyan-100/50 flex items-center gap-3">
-             <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-600">
-               <Key className="h-5 w-5" />
-             </div>
-             <div>
-               <h3 className="font-space font-bold tracking-tight text-lg text-slate-800">Dispositivos</h3>
-               <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Acessos e sondas (Ao admitir)</p>
-             </div>
+        </Bloco>
+
+        <Bloco largura={12}>
+        <span id="adm-dispositivos" className="block scroll-mt-52 !my-0" />
+        <Card className="rounded-3xl shadow-none border-border/60 overflow-hidden gap-0 py-0">
+          <div className="px-4 sm:px-5 py-3 border-b">
+               <h3 className="flex items-center gap-2 text-base font-semibold text-foreground"><Key aria-hidden className="h-8 w-8 shrink-0 rounded-lg bg-brand-soft p-2 text-brand-strong" />Dispositivos</h3>
+               <p className="text-xs text-muted-foreground">Acessos e sondas (Ao admitir)</p>
           </div>
           <div className="flex flex-col">
             {renderRow("Punção venosa", "dispositivos", "puncao_venosa", "", true)}
@@ -854,65 +936,56 @@ export default function AdmissaoEnfermagemTab() {
         </Card>
 
         {/* Sinais Vitais Card (Fixed at bottom or floating) */}
-        <Card className="rounded-[2rem] border-slate-100 shadow-xl overflow-hidden glass-card border-t-4 border-t-emerald-400">
-          <div className="bg-emerald-50/50 px-8 py-5 border-b border-emerald-100/50 flex items-center gap-3">
-             <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600">
-               <Activity className="h-5 w-5" />
-             </div>
-             <div>
-               <h3 className="font-space font-bold tracking-tight text-lg text-emerald-800">Exame Físico / Sinais Vitais</h3>
-               <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-600/70">Aferidos na admissão</p>
-             </div>
+        <span id="adm-exame" className="block scroll-mt-52 !my-0" />
+        <Card className="rounded-3xl shadow-none border-border/60 overflow-hidden gap-0 py-0">
+          <div className="px-4 sm:px-5 py-3 border-b">
+               <h3 className="flex items-center gap-2 text-base font-semibold text-foreground"><Activity aria-hidden className="h-8 w-8 shrink-0 rounded-lg bg-brand-soft p-2 text-brand-strong" />Exame Físico / Sinais Vitais</h3>
+               <p className="text-xs text-muted-foreground">Aferidos na admissão</p>
           </div>
-          <CardContent className="p-8">
-             <div className="grid grid-cols-2 lg:grid-cols-6 gap-6">
-               <div className="space-y-2 text-sm font-semibold text-center">
-                 <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">PA</label>
-                 <Input value={formData.sinais_vitais.pa} onChange={e => updateVital("pa", e.target.value)} placeholder="120/80" className="text-center font-space font-bold text-lg h-14 bg-slate-50 border-none shadow-inner" />
+          <CardContent className="p-4 sm:p-5">
+             <div className="grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-6 gap-3">
+               <div className="space-y-2 text-center">
+                 <label className="text-sm font-medium text-secondary-foreground">PA</label>
+                 <Input aria-label="PA" value={formData.sinais_vitais.pa} onChange={e => updateVital("pa", e.target.value)} placeholder="120/80" className="mt-1 h-11 bg-card text-center text-base font-semibold tabular-nums" />
                </div>
-               <div className="space-y-2 text-sm font-semibold text-center">
-                 <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">FC</label>
-                 <Input value={formData.sinais_vitais.fc} onChange={e => updateVital("fc", e.target.value)} placeholder="75" className="text-center font-space font-bold text-lg h-14 bg-slate-50 border-none shadow-inner" />
+               <div className="space-y-2 text-center">
+                 <label className="text-sm font-medium text-secondary-foreground">FC</label>
+                 <Input aria-label="FC" value={formData.sinais_vitais.fc} onChange={e => updateVital("fc", e.target.value)} placeholder="75" className="mt-1 h-11 bg-card text-center text-base font-semibold tabular-nums" />
                </div>
-               <div className="space-y-2 text-sm font-semibold text-center">
-                 <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">FR</label>
-                 <Input value={formData.sinais_vitais.fr} onChange={e => updateVital("fr", e.target.value)} placeholder="16" className="text-center font-space font-bold text-lg h-14 bg-slate-50 border-none shadow-inner" />
+               <div className="space-y-2 text-center">
+                 <label className="text-sm font-medium text-secondary-foreground">FR</label>
+                 <Input aria-label="FR" value={formData.sinais_vitais.fr} onChange={e => updateVital("fr", e.target.value)} placeholder="16" className="mt-1 h-11 bg-card text-center text-base font-semibold tabular-nums" />
                </div>
-               <div className="space-y-2 text-sm font-semibold text-center">
-                 <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">TAX</label>
-                 <Input value={formData.sinais_vitais.tax} onChange={e => updateVital("tax", e.target.value)} placeholder="36.5" className="text-center font-space font-bold text-lg h-14 bg-slate-50 border-none shadow-inner" />
+               <div className="space-y-2 text-center">
+                 <label className="text-sm font-medium text-secondary-foreground">TAX</label>
+                 <Input aria-label="TAX" value={formData.sinais_vitais.tax} onChange={e => updateVital("tax", e.target.value)} placeholder="36.5" className="mt-1 h-11 bg-card text-center text-base font-semibold tabular-nums" />
                </div>
-               <div className="space-y-2 text-sm font-semibold text-center">
-                 <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">GLI</label>
-                 <Input value={formData.sinais_vitais.gli} onChange={e => updateVital("gli", e.target.value)} placeholder="99" className="text-center font-space font-bold text-lg h-14 bg-slate-50 border-none shadow-inner" />
+               <div className="space-y-2 text-center">
+                 <label className="text-sm font-medium text-secondary-foreground">GLI</label>
+                 <Input aria-label="GLI" value={formData.sinais_vitais.gli} onChange={e => updateVital("gli", e.target.value)} placeholder="99" className="mt-1 h-11 bg-card text-center text-base font-semibold tabular-nums" />
                </div>
-               <div className="space-y-2 text-sm font-semibold text-center">
-                 <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">SPO2</label>
-                 <Input value={formData.sinais_vitais.spo2} onChange={e => updateVital("spo2", e.target.value)} placeholder="98%" className="text-center font-space font-bold text-lg h-14 bg-emerald-50 text-emerald-700 border-none shadow-inner" />
+               <div className="space-y-2 text-center">
+                 <label className="text-sm font-medium text-secondary-foreground">SPO2</label>
+                 <Input aria-label="SPO2" value={formData.sinais_vitais.spo2} onChange={e => updateVital("spo2", e.target.value)} placeholder="98%" className="mt-1 h-11 bg-card text-center text-base font-semibold tabular-nums" />
                </div>
              </div>
           </CardContent>
         </Card>
 
         {/* Exame Físico Detalhado */}
-        <Card className="rounded-[2rem] border-slate-100 shadow-lg overflow-hidden glass-card">
-          <div className="bg-slate-50/50 px-8 py-5 border-b border-border/40 flex items-center gap-3">
-             <div className="p-2 rounded-xl bg-slate-500/10 text-slate-600">
-               <Activity className="h-5 w-5" />
-             </div>
-             <div>
-               <h3 className="font-space font-bold tracking-tight text-lg text-slate-800">Exame Físico Específico</h3>
-               <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Avaliação por sistemas</p>
-             </div>
+        <Card className="rounded-3xl shadow-none border-border/60 overflow-hidden gap-0 py-0">
+          <div className="px-4 sm:px-5 py-3 border-b">
+               <h3 className="flex items-center gap-2 text-base font-semibold text-foreground"><Activity aria-hidden className="h-8 w-8 shrink-0 rounded-lg bg-brand-soft p-2 text-brand-strong" />Exame Físico Específico</h3>
+               <p className="text-xs text-muted-foreground">Avaliação por sistemas</p>
           </div>
-          <CardContent className="p-8 space-y-8">
+          <CardContent className="p-4 sm:p-5 space-y-6">
             {/* Cabeça e Pescoço */}
             <div className="space-y-4">
-              <h4 className="font-bold text-slate-700 border-b pb-2">Cabeça e Pescoço</h4>
+              <h4 className="text-sm font-semibold text-foreground border-b pb-2">Cabeça e Pescoço</h4>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Cabeça</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 mt-1" value={formData.exame_fisico.cabeca_pescoco.cabeca} onChange={e => updateExame("cabeca_pescoco", "cabeca", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Cabeça</Label>
+                   <select className={SELECT} value={formData.exame_fisico.cabeca_pescoco.cabeca} onChange={e => updateExame("cabeca_pescoco", "cabeca", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="Inalterada">Inalterada</option>
                      <option value="Alterada">Alterações (Descrever)</option>
@@ -922,24 +995,24 @@ export default function AdmissaoEnfermagemTab() {
                    )}
                  </div>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Acuidade Visual</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.cabeca_pescoco.acuid_visual} onChange={e => updateExame("cabeca_pescoco", "acuid_visual", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Acuidade Visual</Label>
+                   <select className={SELECT} value={formData.exame_fisico.cabeca_pescoco.acuid_visual} onChange={e => updateExame("cabeca_pescoco", "acuid_visual", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="Preservada">Preservada</option>
                      <option value="Diminuída">Diminuída</option>
                    </select>
                  </div>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Acuidade Auditiva</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.cabeca_pescoco.acuid_auditiva} onChange={e => updateExame("cabeca_pescoco", "acuid_auditiva", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Acuidade Auditiva</Label>
+                   <select className={SELECT} value={formData.exame_fisico.cabeca_pescoco.acuid_auditiva} onChange={e => updateExame("cabeca_pescoco", "acuid_auditiva", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="Preservada">Preservada</option>
                      <option value="Diminuída">Diminuída</option>
                    </select>
                  </div>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Nariz e Boca</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.cabeca_pescoco.nariz_boca} onChange={e => updateExame("cabeca_pescoco", "nariz_boca", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Nariz e Boca</Label>
+                   <select className={SELECT} value={formData.exame_fisico.cabeca_pescoco.nariz_boca} onChange={e => updateExame("cabeca_pescoco", "nariz_boca", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="Inalterado">Inalterado</option>
                      <option value="Alterações">Alterações</option>
@@ -949,8 +1022,8 @@ export default function AdmissaoEnfermagemTab() {
                    )}
                  </div>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Prótese Dentária</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.cabeca_pescoco.protese} onChange={e => updateExame("cabeca_pescoco", "protese", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Prótese Dentária</Label>
+                   <select className={SELECT} value={formData.exame_fisico.cabeca_pescoco.protese} onChange={e => updateExame("cabeca_pescoco", "protese", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="Sim">Sim</option>
                      <option value="Não">Não</option>
@@ -961,11 +1034,11 @@ export default function AdmissaoEnfermagemTab() {
 
             {/* Tórax */}
             <div className="space-y-4">
-              <h4 className="font-bold text-slate-700 border-b pb-2">Tórax</h4>
+              <h4 className="text-sm font-semibold text-foreground border-b pb-2">Tórax</h4>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Respiratório (Suporte)</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.torax.resp} onChange={e => updateExame("torax", "resp", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Respiratório (Suporte)</Label>
+                   <select className={SELECT} value={formData.exame_fisico.torax.resp} onChange={e => updateExame("torax", "resp", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="Ar ambiente">Ar ambiente</option>
                      <option value="CNO2">Cateter Nasal O2</option>
@@ -977,8 +1050,8 @@ export default function AdmissaoEnfermagemTab() {
                    )}
                  </div>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Padrão Respiratório</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.torax.padrao} onChange={e => updateExame("torax", "padrao", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Padrão Respiratório</Label>
+                   <select className={SELECT} value={formData.exame_fisico.torax.padrao} onChange={e => updateExame("torax", "padrao", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="Eupneico">Eupneico</option>
                      <option value="Taquipneico">Taquipneico</option>
@@ -987,8 +1060,8 @@ export default function AdmissaoEnfermagemTab() {
                    </select>
                  </div>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Ausculta Pulmonar</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.torax.ausc_pulm} onChange={e => updateExame("torax", "ausc_pulm", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Ausculta Pulmonar</Label>
+                   <select className={SELECT} value={formData.exame_fisico.torax.ausc_pulm} onChange={e => updateExame("torax", "ausc_pulm", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="MV+">MV+</option>
                      <option value="MV diminuídos">MV diminuídos</option>
@@ -1004,8 +1077,8 @@ export default function AdmissaoEnfermagemTab() {
                    )}
                  </div>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Ausculta Cardíaca</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.torax.ausc_card} onChange={e => updateExame("torax", "ausc_card", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Ausculta Cardíaca</Label>
+                   <select className={SELECT} value={formData.exame_fisico.torax.ausc_card} onChange={e => updateExame("torax", "ausc_card", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="BRNF 2T">BRNF 2T</option>
                      <option value="Sem sopro">Sem sopro</option>
@@ -1013,33 +1086,33 @@ export default function AdmissaoEnfermagemTab() {
                    </select>
                  </div>
                  <div className="md:col-span-2">
-                   <Label className="text-xs font-bold text-slate-500">Outros relacionados ao Tórax</Label>
+                   <Label className="text-sm text-secondary-foreground">Outros relacionados ao Tórax</Label>
                    <Input className="mt-1" value={formData.exame_fisico.torax.outros} onChange={e => updateExame("torax", "outros", e.target.value)} />
                  </div>
               </div>
             </div>
 
             {/* Abdome, Aparelho Geniturinario, MMSS/MMII, Pele */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="space-y-4">
-                <h4 className="font-bold text-slate-700 border-b pb-2">Abdome</h4>
+                <h4 className="text-sm font-semibold text-foreground border-b pb-2">Abdome</h4>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Inspeção</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.abdome.inspecao} onChange={e => updateExame("abdome", "inspecao", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Inspeção</Label>
+                   <select className={SELECT} value={formData.exame_fisico.abdome.inspecao} onChange={e => updateExame("abdome", "inspecao", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="Plano">Plano</option><option value="Escavado">Escavado</option><option value="Globoso">Globoso</option><option value="Distendido">Distendido</option>
                    </select>
                  </div>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Ausculta</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.abdome.ausculta} onChange={e => updateExame("abdome", "ausculta", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Ausculta</Label>
+                   <select className={SELECT} value={formData.exame_fisico.abdome.ausculta} onChange={e => updateExame("abdome", "ausculta", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="RHA+">RHA+</option><option value="RHA diminuídos">RHA diminuídos</option><option value="Ausência">Ausência de sons</option>
                    </select>
                  </div>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Palpação</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.abdome.palpacao} onChange={e => updateExame("abdome", "palpacao", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Palpação</Label>
+                   <select className={SELECT} value={formData.exame_fisico.abdome.palpacao} onChange={e => updateExame("abdome", "palpacao", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="Flácido">Flácido</option><option value="Indolor">Indolor</option><option value="Doloroso">Doloroso a palpação</option>
                    </select>
@@ -1047,69 +1120,69 @@ export default function AdmissaoEnfermagemTab() {
               </div>
 
               <div className="space-y-4">
-                <h4 className="font-bold text-slate-700 border-b pb-2">Aparelho Geniturinário</h4>
+                <h4 className="text-sm font-semibold text-foreground border-b pb-2">Aparelho Geniturinário</h4>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Micção</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.geniturinario.miccao} onChange={e => updateExame("geniturinario", "miccao", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Micção</Label>
+                   <select className={SELECT} value={formData.exame_fisico.geniturinario.miccao} onChange={e => updateExame("geniturinario", "miccao", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="Espontânea">Espontânea</option><option value="Disúria">Disúria</option><option value="Polaciúria">Polaciúria</option><option value="Perda">Perda Urinária</option><option value="SVD">SVD</option>
                    </select>
                  </div>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Aspecto da Urina</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.geniturinario.aspecto} onChange={e => updateExame("geniturinario", "aspecto", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Aspecto da Urina</Label>
+                   <select className={SELECT} value={formData.exame_fisico.geniturinario.aspecto} onChange={e => updateExame("geniturinario", "aspecto", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="Inalterado">Inalterado</option><option value="Hematúria">Hematúria</option><option value="Piúria">Piúria</option>
                    </select>
                  </div>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Períneo / Lesões</Label>
+                   <Label className="text-sm text-secondary-foreground">Períneo / Lesões</Label>
                    <Input className="mt-1" placeholder="Varizes vulvares, edema, íntegro, hemorroidas..." value={formData.exame_fisico.geniturinario.obs} onChange={e => updateExame("geniturinario", "obs", e.target.value)} />
                  </div>
               </div>
             </div>
 
-             <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="space-y-4">
-                <h4 className="font-bold text-slate-700 border-b pb-2">Membros (MMSS e MMII)</h4>
+                <h4 className="text-sm font-semibold text-foreground border-b pb-2">Membros (MMSS e MMII)</h4>
                  <div className="grid grid-cols-2 gap-2">
                    <div>
-                     <Label className="text-xs font-bold text-slate-500">MMSS (Dor)</Label>
-                     <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.mmss_mmii.mmss_dor} onChange={e => updateExame("mmss_mmii", "mmss_dor", e.target.value)}>
+                     <Label className="text-sm text-secondary-foreground">MMSS (Dor)</Label>
+                     <select className={SELECT} value={formData.exame_fisico.mmss_mmii.mmss_dor} onChange={e => updateExame("mmss_mmii", "mmss_dor", e.target.value)}>
                        <option value="">Selecione...</option>
                        <option value="Não">Não</option><option value="Sim">Sim</option>
                      </select>
                    </div>
                    <div>
-                     <Label className="text-xs font-bold text-slate-500">MMSS (Edema)</Label>
+                     <Label className="text-sm text-secondary-foreground">MMSS (Edema)</Label>
                      <Input className="mt-1" placeholder="Ex: 2/4+" value={formData.exame_fisico.mmss_mmii.mmss_edema} onChange={e => updateExame("mmss_mmii", "mmss_edema", e.target.value)} />
                    </div>
                  </div>
                  <div className="grid grid-cols-2 gap-2">
                    <div>
-                     <Label className="text-xs font-bold text-slate-500">MMII (Dor)</Label>
-                     <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.mmss_mmii.mmii_dor} onChange={e => updateExame("mmss_mmii", "mmii_dor", e.target.value)}>
+                     <Label className="text-sm text-secondary-foreground">MMII (Dor)</Label>
+                     <select className={SELECT} value={formData.exame_fisico.mmss_mmii.mmii_dor} onChange={e => updateExame("mmss_mmii", "mmii_dor", e.target.value)}>
                        <option value="">Selecione...</option>
                        <option value="Não">Não</option><option value="Sim">Sim</option>
                      </select>
                    </div>
                    <div>
-                     <Label className="text-xs font-bold text-slate-500">MMII (Edema)</Label>
+                     <Label className="text-sm text-secondary-foreground">MMII (Edema)</Label>
                      <Input className="mt-1" placeholder="Ex: 2/4+" value={formData.exame_fisico.mmss_mmii.mmii_edema} onChange={e => updateExame("mmss_mmii", "mmii_edema", e.target.value)} />
                    </div>
                  </div>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Acessos</Label>
+                   <Label className="text-sm text-secondary-foreground">Acessos</Label>
                    <Input className="mt-1 mb-2" placeholder="Local do AVP" value={formData.exame_fisico.mmss_mmii.avp_local} onChange={e => updateExame("mmss_mmii", "avp_local", e.target.value)} />
                    <Input className="mt-1" placeholder="Local do CVC" value={formData.exame_fisico.mmss_mmii.cvc_local} onChange={e => updateExame("mmss_mmii", "cvc_local", e.target.value)} />
                  </div>
               </div>
 
               <div className="space-y-4">
-                <h4 className="font-bold text-slate-700 border-b pb-2">Pele e Anexos</h4>
+                <h4 className="text-sm font-semibold text-foreground border-b pb-2">Pele e Anexos</h4>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Pele</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.pele_anexos.pele} onChange={e => updateExame("pele_anexos", "pele", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Pele</Label>
+                   <select className={SELECT} value={formData.exame_fisico.pele_anexos.pele} onChange={e => updateExame("pele_anexos", "pele", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="Íntegra">Íntegra</option><option value="Cicatriz">Cicatriz (Detalhar)</option><option value="Lesão">Lesão</option>
                    </select>
@@ -1118,19 +1191,19 @@ export default function AdmissaoEnfermagemTab() {
                    )}
                  </div>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Coloração / Mucosas</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1 mb-2" value={formData.exame_fisico.pele_anexos.coloracao} onChange={e => updateExame("pele_anexos", "coloracao", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Coloração / Mucosas</Label>
+                   <select className={SELECT} value={formData.exame_fisico.pele_anexos.coloracao} onChange={e => updateExame("pele_anexos", "coloracao", e.target.value)}>
                      <option value="">Selecione (Coloração)...</option>
                      <option value="Normocorado">Normocorado</option><option value="Palidez">Palidez</option><option value="Icterícia">Icterícia</option><option value="Cianose">Cianose</option>
                    </select>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.pele_anexos.mucosas} onChange={e => updateExame("pele_anexos", "mucosas", e.target.value)}>
+                   <select className={SELECT} value={formData.exame_fisico.pele_anexos.mucosas} onChange={e => updateExame("pele_anexos", "mucosas", e.target.value)}>
                      <option value="">Selecione (Mucosas)...</option>
                      <option value="Normocoradas">Normocoradas</option><option value="Hipocoradas">Hipocoradas</option>
                    </select>
                  </div>
                  <div>
-                   <Label className="text-xs font-bold text-slate-500">Perfusão Periférica</Label>
-                   <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1" value={formData.exame_fisico.pele_anexos.perfusao} onChange={e => updateExame("pele_anexos", "perfusao", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Perfusão Periférica</Label>
+                   <select className={SELECT} value={formData.exame_fisico.pele_anexos.perfusao} onChange={e => updateExame("pele_anexos", "perfusao", e.target.value)}>
                      <option value="">Selecione...</option>
                      <option value="Boa">Boa</option><option value="Regular">Regular</option><option value="Ruim">Ruim</option>
                    </select>
@@ -1141,108 +1214,109 @@ export default function AdmissaoEnfermagemTab() {
         </Card>
 
         {/* Escalas & Evolução */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-           <Card className="rounded-[2rem] border-slate-100 shadow-lg overflow-hidden glass-card">
-              <div className="bg-orange-50/50 px-8 py-5 border-b border-orange-100/50 flex flex-col gap-1">
-                 <h3 className="font-space font-bold tracking-tight text-lg text-slate-800">Escala de Morse Fall</h3>
-                 <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Risco de Quedas</p>
-              </div>
-              <CardContent className="p-6 space-y-4">
+        <span id="adm-escalas" className="block scroll-mt-52 !my-0" />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+           <Card className="rounded-3xl shadow-none border-border/60 overflow-hidden gap-0 py-0">
+              <div className="px-4 sm:px-5 py-3 border-b">
+               <h3 className="flex items-center gap-2 text-base font-semibold text-foreground">Escala de Morse Fall</h3>
+               <p className="text-xs text-muted-foreground">Risco de Quedas</p>
+          </div>
+              <CardContent className="p-4 sm:p-5 space-y-4">
                  <div>
-                   <Label className="text-xs">Histórico de Quedas</Label>
-                   <select className="flex h-10 w-full rounded-md border bg-slate-50 text-sm mt-1" value={formData.escalas.morse.quedas} onChange={e => updateEscala("morse", "quedas", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Histórico de Quedas</Label>
+                   <select className={SELECT} value={formData.escalas.morse.quedas} onChange={e => updateEscala("morse", "quedas", e.target.value)}>
                      <option value="0">Não (0)</option><option value="20">Sim (20)</option>
                    </select>
                  </div>
                  <div>
-                   <Label className="text-xs">Diagnóstico Secundário</Label>
-                   <select className="flex h-10 w-full rounded-md border bg-slate-50 text-sm mt-1" value={formData.escalas.morse.diag_sec} onChange={e => updateEscala("morse", "diag_sec", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Diagnóstico Secundário</Label>
+                   <select className={SELECT} value={formData.escalas.morse.diag_sec} onChange={e => updateEscala("morse", "diag_sec", e.target.value)}>
                      <option value="0">Não (0)</option><option value="15">Sim (15)</option>
                    </select>
                  </div>
                  <div>
-                   <Label className="text-xs">Auxílio na Deambulação</Label>
-                   <select className="flex h-10 w-full rounded-md border bg-slate-50 text-sm mt-1" value={formData.escalas.morse.auxilio} onChange={e => updateEscala("morse", "auxilio", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Auxílio na Deambulação</Label>
+                   <select className={SELECT} value={formData.escalas.morse.auxilio} onChange={e => updateEscala("morse", "auxilio", e.target.value)}>
                      <option value="0">Nenhum/Acamado/Auxiliado (0)</option><option value="15">Muletas/Bengala/Andador (15)</option><option value="30">Mobiliário/Parede (30)</option>
                    </select>
                  </div>
                  <div>
-                   <Label className="text-xs">Terapia Endovenosa (Sinalizado/Heparinizado)</Label>
-                   <select className="flex h-10 w-full rounded-md border bg-slate-50 text-sm mt-1" value={formData.escalas.morse.terapia} onChange={e => updateEscala("morse", "terapia", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Terapia Endovenosa (Sinalizado/Heparinizado)</Label>
+                   <select className={SELECT} value={formData.escalas.morse.terapia} onChange={e => updateEscala("morse", "terapia", e.target.value)}>
                      <option value="0">Não (0)</option><option value="20">Sim (20)</option>
                    </select>
                  </div>
                  <div>
-                   <Label className="text-xs">Marcha</Label>
-                   <select className="flex h-10 w-full rounded-md border bg-slate-50 text-sm mt-1" value={formData.escalas.morse.marcha} onChange={e => updateEscala("morse", "marcha", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Marcha</Label>
+                   <select className={SELECT} value={formData.escalas.morse.marcha} onChange={e => updateEscala("morse", "marcha", e.target.value)}>
                      <option value="0">Normal/Sem Deambulação/Cadeira de Rodas (0)</option><option value="15">Fraca (15)</option><option value="20">Comprometida/Cambaleante (20)</option>
                    </select>
                  </div>
                  <div>
-                   <Label className="text-xs">Estado Mental</Label>
-                   <select className="flex h-10 w-full rounded-md border bg-slate-50 text-sm mt-1" value={formData.escalas.morse.estado_mental} onChange={e => updateEscala("morse", "estado_mental", e.target.value)}>
+                   <Label className="text-sm text-secondary-foreground">Estado Mental</Label>
+                   <select className={SELECT} value={formData.escalas.morse.estado_mental} onChange={e => updateEscala("morse", "estado_mental", e.target.value)}>
                      <option value="0">Orientado (0)</option><option value="15">Superestima capacidade/ Esquece limitações (15)</option>
                    </select>
                  </div>
                  
-                 <div className="pt-4 border-t flex justify-between items-center bg-orange-50 p-3 rounded-xl">
-                   <span className="font-bold text-sm text-slate-700">Total:</span>
-                   <span className="font-black text-lg text-orange-600">
+                 <div className="flex justify-between items-center rounded-lg bg-muted p-3">
+                   <span className="font-semibold text-sm text-foreground">Total:</span>
+                   <span className="font-semibold text-lg text-foreground tabular-nums">
                      {parseInt(formData.escalas.morse.quedas) + parseInt(formData.escalas.morse.diag_sec) + parseInt(formData.escalas.morse.auxilio) + parseInt(formData.escalas.morse.terapia) + parseInt(formData.escalas.morse.marcha) + parseInt(formData.escalas.morse.estado_mental)} pts
                    </span>
                  </div>
               </CardContent>
            </Card>
 
-           <div className="flex flex-col gap-8">
-             <Card className="rounded-[2rem] border-slate-100 shadow-lg overflow-hidden glass-card h-full">
-                <div className="bg-indigo-50/50 px-8 py-5 border-b border-indigo-100/50 flex flex-col gap-1">
-                   <h3 className="font-space font-bold tracking-tight text-lg text-slate-800">Escala de Braden</h3>
-                   <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Risco de Lesão</p>
-                </div>
-                <CardContent className="p-6 space-y-4">
+           <div className="flex flex-col gap-4">
+             <Card className="rounded-3xl shadow-none border-border/60 overflow-hidden gap-0 py-0">
+                <div className="px-4 sm:px-5 py-3 border-b">
+               <h3 className="flex items-center gap-2 text-base font-semibold text-foreground">Escala de Braden</h3>
+               <p className="text-xs text-muted-foreground">Risco de Lesão</p>
+          </div>
+                <CardContent className="p-4 sm:p-5 space-y-4">
                    <div className="grid grid-cols-2 gap-4">
                      <div>
-                       <Label className="text-[10px] uppercase font-bold text-slate-400">Percepção</Label>
-                       <select className="flex h-8 w-full rounded-md border bg-slate-50 text-xs mt-1" value={formData.escalas.braden.percepcao} onChange={e => updateEscala("braden", "percepcao", e.target.value)}>
+                       <Label className="text-xs text-secondary-foreground">Percepção</Label>
+                       <select className={SELECT} value={formData.escalas.braden.percepcao} onChange={e => updateEscala("braden", "percepcao", e.target.value)}>
                          <option value="0">Sel...</option><option value="1">1. Limitado</option><option value="2">2. Muito lim</option><option value="3">3. Leve lim</option><option value="4">4. Sem limitação</option>
                        </select>
                      </div>
                      <div>
-                       <Label className="text-[10px] uppercase font-bold text-slate-400">Umidade</Label>
-                       <select className="flex h-8 w-full rounded-md border bg-slate-50 text-xs mt-1" value={formData.escalas.braden.umidade} onChange={e => updateEscala("braden", "umidade", e.target.value)}>
+                       <Label className="text-xs text-secondary-foreground">Umidade</Label>
+                       <select className={SELECT} value={formData.escalas.braden.umidade} onChange={e => updateEscala("braden", "umidade", e.target.value)}>
                          <option value="0">Sel...</option><option value="1">1. Comp molhado</option><option value="2">2. Muito molhado</option><option value="3">3. Ocasional</option><option value="4">4. Raramente</option>
                        </select>
                      </div>
                      <div>
-                       <Label className="text-[10px] uppercase font-bold text-slate-400">Atividade</Label>
-                       <select className="flex h-8 w-full rounded-md border bg-slate-50 text-xs mt-1" value={formData.escalas.braden.atividade} onChange={e => updateEscala("braden", "atividade", e.target.value)}>
+                       <Label className="text-xs text-secondary-foreground">Atividade</Label>
+                       <select className={SELECT} value={formData.escalas.braden.atividade} onChange={e => updateEscala("braden", "atividade", e.target.value)}>
                          <option value="0">Sel...</option><option value="1">1. Acamado</option><option value="2">2. Cadeira</option><option value="3">3. Anda ocas</option><option value="4">4. Anda freq</option>
                        </select>
                      </div>
                      <div>
-                       <Label className="text-[10px] uppercase font-bold text-slate-400">Mobilidade</Label>
-                       <select className="flex h-8 w-full rounded-md border bg-slate-50 text-xs mt-1" value={formData.escalas.braden.mobilidade} onChange={e => updateEscala("braden", "mobilidade", e.target.value)}>
+                       <Label className="text-xs text-secondary-foreground">Mobilidade</Label>
+                       <select className={SELECT} value={formData.escalas.braden.mobilidade} onChange={e => updateEscala("braden", "mobilidade", e.target.value)}>
                          <option value="0">Sel...</option><option value="1">1. Tot Imóvel</option><option value="2">2. Bast lim</option><option value="3">3. Leve lim</option><option value="4">4. Sem limites</option>
                        </select>
                      </div>
                      <div>
-                       <Label className="text-[10px] uppercase font-bold text-slate-400">Nutrição</Label>
-                       <select className="flex h-8 w-full rounded-md border bg-slate-50 text-xs mt-1" value={formData.escalas.braden.nutricao} onChange={e => updateEscala("braden", "nutricao", e.target.value)}>
+                       <Label className="text-xs text-secondary-foreground">Nutrição</Label>
+                       <select className={SELECT} value={formData.escalas.braden.nutricao} onChange={e => updateEscala("braden", "nutricao", e.target.value)}>
                          <option value="0">Sel...</option><option value="1">1. Muito pobre</option><option value="2">2. Inadequada</option><option value="3">3. Adequada</option><option value="4">4. Excelente</option>
                        </select>
                      </div>
                      <div>
-                       <Label className="text-[10px] uppercase font-bold text-slate-400">Fricção</Label>
-                       <select className="flex h-8 w-full rounded-md border bg-slate-50 text-xs mt-1" value={formData.escalas.braden.friccao} onChange={e => updateEscala("braden", "friccao", e.target.value)}>
+                       <Label className="text-xs text-secondary-foreground">Fricção</Label>
+                       <select className={SELECT} value={formData.escalas.braden.friccao} onChange={e => updateEscala("braden", "friccao", e.target.value)}>
                          <option value="0">Sel...</option><option value="1">1. Problema</option><option value="2">2. Potencial</option><option value="3">3. Nenhum prob</option>
                        </select>
                      </div>
                    </div>
 
-                   <div className="pt-4 mt-2 border-t flex justify-between items-center bg-indigo-50 p-3 rounded-xl">
-                     <span className="font-bold text-sm text-slate-700">Total:</span>
-                     <span className="font-black text-lg text-indigo-600">
+                   <div className="flex justify-between items-center rounded-lg bg-muted p-3">
+                     <span className="font-semibold text-sm text-foreground">Total:</span>
+                     <span className="font-semibold text-lg text-foreground tabular-nums">
                        {parseInt(formData.escalas.braden.percepcao) + parseInt(formData.escalas.braden.umidade) + parseInt(formData.escalas.braden.atividade) + parseInt(formData.escalas.braden.mobilidade) + parseInt(formData.escalas.braden.nutricao) + parseInt(formData.escalas.braden.friccao)} pts
                      </span>
                    </div>
@@ -1251,40 +1325,26 @@ export default function AdmissaoEnfermagemTab() {
            </div>
         </div>
 
-        <Card className="rounded-[2rem] border-slate-100 shadow-xl overflow-hidden glass-card">
-          <div className="bg-slate-800 text-white px-8 py-5 flex items-center gap-3">
-             <div className="p-2 rounded-xl bg-white/10">
-               <FileText className="h-5 w-5" />
-             </div>
-             <div>
-               <h3 className="font-space font-bold tracking-tight text-lg">Evolução de Enfermagem</h3>
-               <p className="text-[10px] font-bold uppercase tracking-widest text-white/50">Resumo descritivo da admissão</p>
-             </div>
+        <span id="adm-evolucao" className="block scroll-mt-52 !my-0" />
+        <Card className="rounded-3xl shadow-none border-border/60 overflow-hidden gap-0 py-0">
+          <div className="px-4 sm:px-5 py-3 border-b">
+               <h3 className="flex items-center gap-2 text-base font-semibold text-foreground"><FileText aria-hidden className="h-8 w-8 shrink-0 rounded-lg bg-brand-soft p-2 text-brand-strong" />Evolução de Enfermagem</h3>
+               <p className="text-xs text-muted-foreground">Resumo descritivo da admissão</p>
           </div>
-          <CardContent className="p-8">
-             <textarea 
-               className="w-full min-h-[300px] p-4 text-sm resize-y rounded-2xl border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-inner"
+          <CardContent className="p-4 sm:p-5">
+             <textarea
+               aria-label="Evolução de enfermagem"
+               className={cn("w-full min-h-[240px] resize-y rounded-md border border-input bg-card p-3 text-sm", FOCO)}
                placeholder="Escreva a evolução livremente aqui..."
                value={formData.evolucao_enfermagem}
                onChange={e => setFormData({...formData, evolucao_enfermagem: e.target.value})}
              />
 
-             <div className="flex flex-col sm:flex-row justify-end mt-8 gap-4 pt-4 border-t border-border/40">
-                <Button 
-                  onClick={handleSubmit} 
-                  disabled={isSaving || success || !formData.patient_name}
-                  className="h-14 rounded-[1.5rem] font-black uppercase tracking-widest text-[10px] bg-emerald-500 hover:bg-emerald-600 shadow-xl shadow-emerald-500/30 px-8 disabled:opacity-50 transition-all hover:scale-[1.02] active:scale-[0.98]"
-                >
-                  {isSaving ? <Activity className="h-4 w-4 mr-2 animate-spin" /> : 
-                  success ? <CheckCircle2 className="h-4 w-4 mr-2" /> : 
-                  <Save className="h-4 w-4 mr-2" />}
-                  {success ? "Salvo com sucesso!" : "Registrar Admissão de Enfermagem Completa"}
-                </Button>
-             </div>
           </CardContent>
         </Card>
+        </Bloco>
 
-      </div>
+      </Grade>
     </div>
     )
   }

@@ -12,7 +12,8 @@ import {
 } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Label } from "@/components/ui/label"
-import { FileText, Download, Calendar, TrendingUp, Users, Building2, Baby, Activity } from "lucide-react"
+import { FileText, Download, Calendar, TrendingUp } from "lucide-react"
+import { Selo, ICONES } from "@/components/pagina"
 import type { Patient } from "@/lib/data"
 import { useAuth } from "@/lib/auth-context"
 
@@ -452,31 +453,29 @@ interface ExportPDFModalProps {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline" className="gap-2 border-primary/20 hover:bg-primary/5 bg-transparent">
+        <Button variant="outline" className="gap-2">
           <FileText className="h-4 w-4" />
           Exportar PDF
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[550px]">
+      <DialogContent className="sm:max-w-[550px] max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <div className="p-2 rounded-lg bg-primary/10">
-              <FileText className="h-5 w-5 text-primary" />
-            </div>
+          <DialogTitle className="flex items-center gap-3">
+            <Selo icon={ICONES.pdf} />
             Exportar Relatório em PDF
           </DialogTitle>
           <DialogDescription>Selecione o período para gerar o relatório de internações.</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-6 py-4">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label className="text-sm font-medium flex items-center gap-2">
                 <Calendar className="h-4 w-4 text-muted-foreground" />
                 Mês
               </Label>
               <Select value={selectedMonth} onValueChange={setSelectedMonth}>
-                <SelectTrigger className="bg-background/50 border-border/50">
+                <SelectTrigger className="bg-background border-border">
                   <SelectValue placeholder="Selecione o mês" />
                 </SelectTrigger>
                 <SelectContent>
@@ -495,7 +494,7 @@ interface ExportPDFModalProps {
                 Ano
               </Label>
               <Select value={selectedYear} onValueChange={setSelectedYear}>
-                <SelectTrigger className="bg-background/50 border-border/50">
+                <SelectTrigger className="bg-background border-border">
                   <SelectValue placeholder="Selecione o ano" />
                 </SelectTrigger>
                 <SelectContent>
@@ -510,9 +509,9 @@ interface ExportPDFModalProps {
           </div>
 
           {selectedMonth && selectedYear && (
-            <div className="rounded-xl bg-accent/30 border border-border/50 p-4 space-y-4">
+            <div className="rounded-lg border p-4 space-y-4">
               <h4 className="font-semibold text-sm flex items-center gap-2">
-                <TrendingUp className="h-4 w-4 text-primary" />
+                <TrendingUp className="h-4 w-4 text-muted-foreground" />
                 Prévia do Relatório - {months.find((m) => m.value === selectedMonth)?.label}/{selectedYear}
               </h4>
 
@@ -522,35 +521,26 @@ interface ExportPDFModalProps {
                 </p>
               ) : (
                 <>
-                  <div className="grid grid-cols-4 gap-3">
-                    <div className="text-center p-3 rounded-lg bg-background/80 border border-border/30">
-                      <Users className="h-4 w-4 mx-auto mb-1 text-blue-500" />
-                      <div className="text-lg font-bold text-foreground">{filteredPatients.length}</div>
-                      <div className="text-[10px] text-muted-foreground">Internações</div>
-                    </div>
-                    <div className="text-center p-3 rounded-lg bg-background/80 border border-border/30">
-                      <Activity className="h-4 w-4 mx-auto mb-1 text-red-500" />
-                      <div className="text-lg font-bold text-foreground">{stats.utiCount}</div>
-                      <div className="text-[10px] text-muted-foreground">UTI</div>
-                    </div>
-                    <div className="text-center p-3 rounded-lg bg-background/80 border border-border/30">
-                      <Baby className="h-4 w-4 mx-auto mb-1 text-green-500" />
-                      <div className="text-lg font-bold text-foreground">{stats.childrenCount}</div>
-                      <div className="text-[10px] text-muted-foreground">Crianças</div>
-                    </div>
-                    <div className="text-center p-3 rounded-lg bg-background/80 border border-border/30">
-                      <Building2 className="h-4 w-4 mx-auto mb-1 text-purple-500" />
-                      <div className="text-lg font-bold text-foreground">{stats.citiesCount}</div>
-                      <div className="text-[10px] text-muted-foreground">Cidades</div>
-                    </div>
-                  </div>
+                  <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {[
+                      ["Internações", filteredPatients.length],
+                      ["UTI", stats.utiCount],
+                      ["Crianças", stats.childrenCount],
+                      ["Cidades", stats.citiesCount],
+                    ].map(([rotulo, valor]) => (
+                      <div key={rotulo} className="rounded-xl border bg-card p-3 flex flex-col-reverse">
+                        <dt className="text-xs text-muted-foreground">{rotulo}</dt>
+                        <dd className="text-2xl font-semibold tabular-nums">{valor}</dd>
+                      </div>
+                    ))}
+                  </dl>
 
-                  <div className="grid grid-cols-2 gap-4 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                     <div>
                       <h5 className="font-medium mb-2 text-muted-foreground">Top Recepcionistas</h5>
                       <div className="space-y-1">
                         {stats.topReceptionists.slice(0, 3).map(([name, count]) => (
-                          <div key={name} className="flex justify-between bg-background/50 px-2 py-1 rounded">
+                          <div key={name} className="flex justify-between bg-background px-2 py-1 rounded">
                             <span className="truncate">{name}</span>
                             <span className="font-medium">{count}</span>
                           </div>
@@ -561,7 +551,7 @@ interface ExportPDFModalProps {
                       <h5 className="font-medium mb-2 text-muted-foreground">Top Cidades</h5>
                       <div className="space-y-1">
                         {stats.topCities.slice(0, 3).map(([city, count]) => (
-                          <div key={city} className="flex justify-between bg-background/50 px-2 py-1 rounded">
+                          <div key={city} className="flex justify-between bg-background px-2 py-1 rounded">
                             <span className="truncate">{city}</span>
                             <span className="font-medium">{count}</span>
                           </div>
@@ -582,7 +572,7 @@ interface ExportPDFModalProps {
           <Button
             onClick={generatePDF}
             disabled={!selectedMonth || !selectedYear || filteredPatients.length === 0 || isGenerating}
-            className="gap-2 bg-gradient-to-r from-primary to-secondary"
+            className="gap-2"
           >
             <Download className="h-4 w-4" />
             {isGenerating ? "Gerando..." : "Gerar PDF"}

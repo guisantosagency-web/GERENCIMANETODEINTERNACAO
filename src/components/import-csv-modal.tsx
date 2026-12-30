@@ -13,14 +13,19 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { Upload, FileSpreadsheet, CheckCircle2, AlertCircle } from "lucide-react"
-import { calculateAge } from "@/lib/utils"
+import { Upload, AlertCircle, AlertTriangle, Info } from "lucide-react"
+import { calculateAge, cn } from "@/lib/utils"
+import { Listagem } from "@/components/listagem"
+import { confirmar } from "@/lib/feedback"
+import { Etapas, Selo, ICONES } from "@/components/pagina"
 
 export function ImportCSVModal() {
   const [open, setOpen] = useState(false)
   const [isImporting, setIsImporting] = useState(false)
   const [importResult, setImportResult] = useState<{ success: boolean; message: string; count: number } | null>(null)
   const [previewData, setPreviewData] = useState<Patient[] | null>(null)
+  const [arrastando, setArrastando] = useState(false)
+  const [erroArquivo, setErroArquivo] = useState("")
   const fileInputRef = useRef<HTMLInputElement>(null)
   const { importPatientsFromCSV } = useAuth()
 
@@ -70,22 +75,34 @@ export function ImportCSVModal() {
     return patients
   }
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => lerArquivo(e.target.files?.[0])
+
+  const lerArquivo = (file?: File) => {
+    if (!file || isImporting) return
+    setImportResult(null)
+    setPreviewData(null)
+    if (!file.name.toLowerCase().endsWith(".csv")) return setErroArquivo("Selecione um arquivo .csv.")
+    setErroArquivo("")
 
     const reader = new FileReader()
     reader.onload = (event) => {
       const content = event.target?.result as string
       const parsedPatients = parseCSV(content)
       setPreviewData(parsedPatients)
-      setImportResult(null)
+      if (!parsedPatients.length) setErroArquivo("Nenhum registro válido no arquivo. Confira se ele tem as 18 colunas separadas por ponto e vírgula.")
     }
     reader.readAsText(file, "UTF-8")
   }
 
   const handleImport = async () => {
     if (!previewData || previewData.length === 0) return
+    const ok = await confirmar({
+      perigo: true,
+      titulo: "Substituir todos os pacientes?",
+      mensagem: `Todos os registros atuais serão apagados e substituídos por ${previewData.length} ${previewData.length === 1 ? "registro" : "registros"} do arquivo. Esta ação não pode ser desfeita.`,
+      confirmarTexto: "Substituir dados",
+    })
+    if (!ok) return
 
     setIsImporting(true)
 
@@ -93,7 +110,7 @@ export function ImportCSVModal() {
       await importPatientsFromCSV(previewData)
       setImportResult({
         success: true,
-        message: "Dados importados e sincronizados com sucesso!",
+        message: "Importação concluída. Os pacientes foram substituídos pelos do arquivo.",
         count: previewData.length,
       })
       setPreviewData(null)
@@ -105,7 +122,7 @@ export function ImportCSVModal() {
       console.log("[v0] Error importing CSV:", error)
       setImportResult({
         success: false,
-        message: "Erro ao importar dados. Tente novamente.",
+        message: error instanceof Error ? error.message : "Erro ao importar dados.",
         count: 0,
       })
     } finally {
@@ -117,25 +134,26 @@ export function ImportCSVModal() {
     setOpen(false)
     setPreviewData(null)
     setImportResult(null)
+    setErroArquivo("")
     if (fileInputRef.current) {
       fileInputRef.current.value = ""
     }
   }
 
+  const incompletos = previewData?.filter((p) => !p.paciente || !p.cpf).length ?? 0
+
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(v) => { if (isImporting) return; if (v) setOpen(true); else handleClose() }}>
       <DialogTrigger asChild>
-        <Button className="gap-2 bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 shadow-lg hover:shadow-xl transition-all">
+        <Button className="gap-2">
           <Upload className="h-4 w-4" />
           Importar CSV
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[500px]">
+      <DialogContent className="sm:max-w-3xl max-h-[90dvh] overflow-y-auto" onDragOver={(e) => e.preventDefault()} onDrop={(e) => e.preventDefault()}>
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-xl">
-            <div className="p-2 rounded-lg bg-gradient-to-r from-violet-500 to-purple-600">
-              <FileSpreadsheet className="h-5 w-5 text-white" />
-            </div>
+          <DialogTitle className="flex items-center gap-3 text-base">
+            <Selo icon={ICONES.importar} />
             Importar Dados CSV
           </DialogTitle>
           <DialogDescription>
@@ -143,68 +161,88 @@ export function ImportCSVModal() {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-6 py-4">
+        <div className="min-w-0 space-y-4">
+          <Etapas atual={importResult?.success ? 3 : previewData?.length ? 1 : 0}
+            itens={[{ rotulo: "Arquivo", icon: ICONES.documento }, { rotulo: "Conferir", icon: ICONES.ver }, { rotulo: "Importar", icon: ICONES.importar }]} />
           {/* Upload Area */}
-          <div className="border-2 border-dashed border-muted-foreground/25 rounded-xl p-8 text-center hover:border-primary/50 transition-colors">
+          <div
+            onDragOver={(e) => { e.preventDefault(); setArrastando(true) }}
+            onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setArrastando(false) }}
+            onDrop={(e) => { e.preventDefault(); setArrastando(false); lerArquivo(e.dataTransfer.files?.[0]) }}
+            className={cn("border-2 border-dashed rounded-2xl p-5 text-center transition-colors focus-within:ring-2 focus-within:ring-ring", arrastando ? "border-primary bg-brand-soft" : "border-muted-foreground/25 hover:border-primary/50")}
+          >
             <input
               ref={fileInputRef}
               type="file"
               accept=".csv"
               onChange={handleFileChange}
-              className="hidden"
+              className="sr-only"
               id="csv-upload"
             />
             <label htmlFor="csv-upload" className="cursor-pointer">
-              <div className="flex flex-col items-center gap-3">
-                <div className="p-4 rounded-full bg-violet-500/10">
-                  <Upload className="h-8 w-8 text-violet-500" />
+              <div className="flex flex-col items-center gap-2">
+                <div className="p-3 rounded-xl bg-muted">
+                  <Upload className="h-8 w-8 text-muted-foreground" />
                 </div>
                 <div>
                   <p className="font-medium text-foreground">Clique para selecionar o arquivo</p>
-                  <p className="text-sm text-muted-foreground">ou arraste e solte aqui</p>
+                  <p className="text-sm text-muted-foreground">{arrastando ? "Solte para carregar" : "ou arraste e solte aqui"}</p>
                 </div>
                 <p className="text-xs text-muted-foreground">Apenas arquivos .csv são aceitos</p>
               </div>
             </label>
           </div>
 
-          {/* Preview */}
+          {erroArquivo && <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{erroArquivo}</p>}
+
+          {/* Conferência antes de substituir a base */}
           {previewData && previewData.length > 0 && (
-            <div className="p-4 rounded-xl bg-gradient-to-r from-violet-50 to-purple-50 dark:from-violet-950/30 dark:to-purple-950/30 border border-violet-200 dark:border-violet-800">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-muted-foreground">Registros encontrados</p>
-                  <p className="text-3xl font-bold text-violet-600">{previewData.length}</p>
-                </div>
-                <div className="p-3 rounded-full bg-violet-500/10">
-                  <CheckCircle2 className="h-8 w-8 text-violet-500" />
-                </div>
+            <div className="space-y-3">
+              <div role="alert" className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900">
+                <AlertTriangle aria-hidden className="h-5 w-5 shrink-0" />
+                <p className="text-sm">
+                  <b>A importação apaga todos os pacientes atuais</b> e grava os {previewData.length} registros abaixo.
+                  {incompletos > 0 && <span className="block">{incompletos} {incompletos === 1 ? "linha está" : "linhas estão"} sem nome ou CPF.</span>}
+                </p>
               </div>
-              <p className="text-xs text-muted-foreground mt-2">A importação irá substituir todos os dados atuais</p>
+              <Listagem<Patient>
+                rotulo="Registros do arquivo"
+                itens={previewData}
+                chave={(p) => String(p.id)}
+                nome={(p) => p.paciente || "Sem nome"}
+                meta={(p) => p.cpf ? `CPF ${p.cpf}` : <span className="font-medium text-amber-800">Sem CPF</span>}
+                colunas={[
+                  { id: "data", titulo: "Data", celula: (p) => p.data || "-" },
+                  { id: "cidade", titulo: "Cidade", celula: (p) => p.cidadeOrigem || "-" },
+                ]}
+                porPagina={8}
+                alturaMaxima={null}
+              />
             </div>
           )}
 
           {/* Result */}
           {importResult && (
             <div
+              role={importResult.success ? "status" : "alert"}
               className={`p-4 rounded-xl border ${
                 importResult.success
-                  ? "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/30 dark:border-emerald-800"
-                  : "bg-red-50 border-red-200 dark:bg-red-950/30 dark:border-red-800"
+                  ? "bg-sky-50 border-sky-200"
+                  : "bg-destructive/5 border-destructive/30"
               }`}
             >
               <div className="flex items-center gap-3">
                 {importResult.success ? (
-                  <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                  <Info aria-hidden className="h-5 w-5 shrink-0 text-sky-700" />
                 ) : (
-                  <AlertCircle className="h-5 w-5 text-red-500" />
+                  <AlertCircle className="h-5 w-5 text-destructive" />
                 )}
                 <div>
-                  <p className={`font-medium ${importResult.success ? "text-emerald-700" : "text-red-700"}`}>
+                  <p className={`font-medium ${importResult.success ? "text-sky-900" : "text-destructive"}`}>
                     {importResult.message}
                   </p>
                   {importResult.success && (
-                    <p className="text-sm text-muted-foreground">{importResult.count} registros importados</p>
+                    <p className="text-sm text-muted-foreground">{importResult.count} registros gravados</p>
                   )}
                 </div>
               </div>
@@ -212,19 +250,19 @@ export function ImportCSVModal() {
           )}
         </div>
 
-        <div className="flex justify-end gap-3">
-          <Button variant="outline" onClick={handleClose}>
+        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+          <Button variant="outline" onClick={handleClose} disabled={isImporting}>
             {importResult?.success ? "Fechar" : "Cancelar"}
           </Button>
           {previewData && previewData.length > 0 && !importResult && (
             <Button
               onClick={handleImport}
               disabled={isImporting}
-              className="gap-2 bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700"
+              className="gap-2"
             >
               {isImporting ? (
                 <>
-                  <div className="h-4 w-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  <div className="h-4 w-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
                   Importando...
                 </>
               ) : (

@@ -4,9 +4,10 @@ import type React from "react"
 
 import { useState, useRef } from "react"
 import { useAuth } from "@/lib/auth-context"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
+import { Secao } from "@/components/central-dashboards/ui"
+import { ICONES } from "@/components/pagina"
 import { Button } from "@/components/ui/button"
-import { ImageIcon, Upload, Trash2, Check, Loader2 } from "lucide-react"
+import { ImageIcon, Upload, Loader2 } from "lucide-react"
 
 import { avisar } from "@/lib/feedback"
 interface LogoUploadItemProps {
@@ -69,23 +70,23 @@ function LogoUploadItem({ title, logoKey, currentValue, onUpload }: LogoUploadIt
   }
 
   return (
-    <div className="flex items-center gap-4 p-4 rounded-xl border border-border/50 bg-accent/20 hover:bg-accent/30 transition-colors">
+    <div className="flex flex-col gap-3 p-3 rounded-2xl border min-w-0">
       {/* Preview da logo */}
-      <div className="w-20 h-20 rounded-xl bg-white border border-border/50 flex items-center justify-center overflow-hidden shrink-0">
+      <div className="w-full h-24 rounded-xl bg-white border flex items-center justify-center overflow-hidden shrink-0">
         {currentValue ? (
           <img src={currentValue || "/placeholder.svg"} alt={title} className="w-full h-full object-contain p-2" />
         ) : (
-          <ImageIcon className="w-8 h-8 text-muted-foreground/50" />
+          <ImageIcon className="w-8 h-8 text-muted-foreground" />
         )}
       </div>
 
       {/* Info e ações */}
-      <div className="flex-1 min-w-0">
-        <h4 className="font-semibold text-foreground">{title}</h4>
+      <div className="min-w-0">
+        <h4 className="text-sm font-semibold text-foreground">{title}</h4>
         <p className="text-sm text-muted-foreground">
           {currentValue ? (
-            <span className="flex items-center gap-1 text-emerald-600">
-              <Check className="w-3 h-3" /> Logo configurada
+            <span className="flex items-center gap-1 text-emerald-700">
+              <ICONES.concluido aria-hidden className="w-4 h-4" /> Logo configurada
             </span>
           ) : (
             "Nenhuma logo configurada"
@@ -94,7 +95,7 @@ function LogoUploadItem({ title, logoKey, currentValue, onUpload }: LogoUploadIt
       </div>
 
       {/* Botões */}
-      <div className="flex items-center gap-2">
+      <div className="mt-auto flex items-center gap-2">
         <input
           ref={fileInputRef}
           type="file"
@@ -108,7 +109,7 @@ function LogoUploadItem({ title, logoKey, currentValue, onUpload }: LogoUploadIt
           size="sm"
           onClick={() => fileInputRef.current?.click()}
           disabled={isUploading}
-          className="gap-2"
+          className="flex-1 gap-2"
         >
           {isUploading ? (
             <>
@@ -124,13 +125,15 @@ function LogoUploadItem({ title, logoKey, currentValue, onUpload }: LogoUploadIt
         </Button>
         {currentValue && (
           <Button
-            variant="ghost"
+            variant="outline"
             size="icon"
+            aria-label={`Remover ${title}`}
+            title={`Remover ${title}`}
             onClick={handleRemove}
             disabled={isRemoving}
             className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
           >
-            {isRemoving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+            {isRemoving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ICONES.excluir className="w-4 h-4" />}
           </Button>
         )}
       </div>
@@ -149,34 +152,21 @@ export function LogoUploadSection() {
   ]
 
   return (
-    <Card className="shadow-card border-border/50 bg-card/80 backdrop-blur-sm rounded-2xl overflow-hidden">
-      <CardHeader className="pb-4">
-        <CardTitle className="flex items-center gap-3 text-lg">
-          <div className="p-2 rounded-xl bg-violet-500/10">
-            <ImageIcon className="h-5 w-5 text-violet-500" />
-          </div>
-          Logos para PDFs
-        </CardTitle>
-        <CardDescription className="ml-12">
-          Configure as logos que aparecerão na Ficha de Internação e no Relatório PDF
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="grid gap-3">
-          {logoItems.map((item) => (
-            <LogoUploadItem
-              key={item.key}
-              title={item.title}
-              logoKey={item.key}
-              currentValue={logos[item.key]}
-              onUpload={updateLogo}
-            />
-          ))}
-        </div>
-        <p className="text-xs text-muted-foreground mt-4 ml-1">
-          Formatos aceitos: PNG, JPG, SVG. Tamanho máximo: 2MB por imagem.
-        </p>
-      </CardContent>
-    </Card>
+    <Secao icon={ICONES.documento} titulo="Logos para PDFs" detalhe="Aparecem na Ficha de Internação e no Relatório PDF">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        {logoItems.map((item) => (
+          <LogoUploadItem
+            key={item.key}
+            title={item.title}
+            logoKey={item.key}
+            currentValue={logos[item.key]}
+            onUpload={updateLogo}
+          />
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground mt-4">
+        Formatos aceitos: PNG, JPG, SVG. Tamanho máximo: 2MB por imagem.
+      </p>
+    </Secao>
   )
 }

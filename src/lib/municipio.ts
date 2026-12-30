@@ -20,6 +20,7 @@ export function normalizarMunicipio(bruto: any): string {
   let t = sem(String(bruto ?? ""))
   if (!t || /^(NAO INFORMADO|NI|N I|NAO SABE|SEM INFORMACAO|NULL|UNDEFINED)$/.test(t)) return "NÃO INFORMADO"
   t = t.replace(/\b(MA|MARANHAO)$/, "").replace(/\bSAO JOAO SOTER\b/, "SAO JOAO DO SOTER").trim()
+  if (/^(CX|C X|CAX)$/.test(t)) return "CAXIAS" // abreviação usada na recepção
   const direto = MAPA.get(t)
   if (direto) return direto
   let melhor: string | null = null, md = 99

@@ -1,7 +1,8 @@
 "use client"
 
 import { useEffect, useMemo } from "react"
-import { CalendarDays, List, Play, CheckCircle2, ChevronRight, BarChart2, Globe } from "lucide-react"
+import { Globe } from "lucide-react"
+import { ICONES } from "@/components/pagina"
 import VagasTab from "./vagas-tab"
 import AgendamentoTab from "./agendamento-tab"
 import ChegadaTab from "./chegada-tab"
@@ -18,13 +19,13 @@ export default function ExamesHubPage() {
   const { activeTab, setActiveTab, setModuleName } = useTabContext()
 
   const tabs = useMemo(() => [
-    { id: "pacientes", label: "Pacientes", icon: List, adminOnly: false },
-    { id: "vagas", label: "Config. Vagas", icon: CheckCircle2, adminOnly: false },
-    { id: "sisreg", label: "Pacientes SISREG", icon: Globe, adminOnly: false },
-    { id: "agendamento", label: "Agendamentos", icon: CalendarDays, adminOnly: false },
-    { id: "chegada", label: "Recepção / Chegada", icon: List, adminOnly: false },
-    { id: "fila", label: "Fila de Atendimento", icon: Play, adminOnly: false },
-    { id: "historico", label: "Historico", icon: List, adminOnly: false },
+    { id: "pacientes", label: "Pacientes", icon: ICONES.pacientes, grupo: "Cadastros", adminOnly: false },
+    { id: "vagas", label: "Config. Vagas", icon: ICONES.vagas, grupo: "Cadastros", adminOnly: false },
+    { id: "sisreg", label: "Pacientes SISREG", icon: Globe, grupo: "Cadastros", adminOnly: false },
+    { id: "agendamento", label: "Agendamentos", icon: ICONES.agendar, grupo: "Fluxo do dia", adminOnly: false },
+    { id: "chegada", label: "Recepção / Chegada", icon: ICONES.chegada, grupo: "Fluxo do dia", adminOnly: false },
+    { id: "fila", label: "Fila de Atendimento", icon: ICONES.fila, grupo: "Fluxo do dia", adminOnly: false },
+    { id: "historico", label: "Historico", icon: ICONES.historico, grupo: "Consulta", adminOnly: false },
   ], [])
 
   const visibleTabs = useMemo(() => tabs.filter(t => !t.adminOnly || user?.role === "admin"), [tabs, user])
@@ -41,28 +42,31 @@ export default function ExamesHubPage() {
   }, [visibleTabs, setModuleName, setActiveTab, activeTab])
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-700">
-      {/* Abas do módulo: todas visíveis, sem rolagem */}
-      <nav className="flex flex-wrap items-center gap-1 p-1.5 bg-slate-100 rounded-2xl w-fit max-w-full" aria-label="Seções de Exames">
-        {visibleTabs.map((tab) => {
-          const Icon = tab.icon
-          const ativa = activeTab === tab.id
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              aria-current={ativa ? "page" : undefined}
-              className={cn(
-                "group relative flex items-center gap-2 px-4 py-2.5 rounded-xl transition-all duration-300 whitespace-nowrap",
-                ativa ? "bg-white text-slate-800 shadow-sm font-bold" : "text-slate-500 hover:text-slate-700 hover:bg-white/60",
-              )}
-            >
-              <Icon className={cn("h-3.5 w-3.5 shrink-0 transition-colors", ativa ? "text-teal-500" : "group-hover:text-teal-500")} />
-              <span className="text-[11px] font-bold uppercase tracking-wide">{tab.label}</span>
-              {ativa && <span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-5 h-0.5 bg-teal-500 rounded-full" />}
-            </button>
-          )
-        })}
+    <div className="space-y-4 animate-in fade-in duration-150">
+      {/* Seções do módulo numa única faixa de pílulas (o topo do sistema não as mostra) */}
+      <nav className="flex flex-wrap items-center gap-2 rounded-3xl border border-border/60 bg-card p-2" aria-label="Seções de Exames">
+        {Array.from(new Set(visibleTabs.map(t => t.grupo))).map((grupo, i) => (
+          <div key={grupo} role="group" aria-label={grupo} className={cn("flex max-w-full flex-wrap gap-1", i > 0 && "xl:border-l xl:pl-2")}>
+            {visibleTabs.filter(t => t.grupo === grupo).map((tab) => {
+              const Icon = tab.icon
+              const ativa = activeTab === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  aria-current={ativa ? "page" : undefined}
+                  className={cn(
+                    "flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    ativa ? "bg-brand-strong font-semibold text-white" : "font-medium text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
+                >
+                  <Icon aria-hidden className="h-4 w-4 shrink-0" />
+                  {tab.label}
+                </button>
+              )
+            })}
+          </div>
+        ))}
       </nav>
 
       <div>
@@ -77,4 +81,3 @@ export default function ExamesHubPage() {
     </div>
   )
 }
-

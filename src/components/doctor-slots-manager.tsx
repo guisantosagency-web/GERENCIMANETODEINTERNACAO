@@ -7,7 +7,7 @@ import { useAuth } from "@/lib/auth-context"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { CalendarDays, CalendarIcon, Check, ChevronsUpDown, Loader2, Pencil, Plus, Save, Trash2, Users, X } from "lucide-react"
+import { CalendarDays, Check, ChevronsUpDown, Pencil, Plus, Save, Trash2, Users, X } from "lucide-react"
 import { addDays, format, parseISO, startOfToday, isToday, isTomorrow } from "date-fns"
 import { ptBR } from "date-fns/locale"
 import { Calendar } from "@/components/ui/calendar"
@@ -15,6 +15,9 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { avisar, confirmar } from "@/lib/feedback"
 import { cn } from "@/lib/utils"
+import { Bloco, Grade, ICONES } from "@/components/pagina"
+import { FaixaStatus } from "@/app/(authenticated)/triagem/faixa"
+import { BotaoOcupado, Listagem, useDestaque } from "@/components/listagem"
 
 // "2026-12-15" precisa ser lido como data local. new Date("2026-12-15") é meia-noite UTC,
 // que no Brasil vira o dia anterior às 21h — e a vaga de hoje sumia da lista.
@@ -32,7 +35,7 @@ const iniciais = (n: string) => {
 }
 
 export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloConsulta }) {
-    const { doctors, doctorSlots: todasVagas, consultations, updateDoctorSlot, deleteDoctorSlot } = useAuth()
+    const { doctors, doctorSlots: todasVagas, consultations, updateDoctorSlot, deleteDoctorSlot, isLoading } = useAuth()
     // Consulta e Retorno têm vagas separadas
     const doctorSlots = useMemo(() => todasVagas.filter(s => slotDoModulo(s, modulo)), [todasVagas, modulo])
     const rotulo = modulo === "Retorno" ? "retorno" : "consulta"
@@ -42,11 +45,13 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
     const [datas, setDatas] = useState<Date[]>([startOfToday()])
     const [maxSlots, setMaxSlots] = useState<string>("10")
     const [isSaving, setIsSaving] = useState(false)
-    const [calendarioAberto, setCalendarioAberto] = useState(false)
     const [medicosAberto, setMedicosAberto] = useState(false)
     const [sucesso, setSucesso] = useState<{ qtd: number; medicos: string[]; dias: Date[]; total: number; editou: boolean } | null>(null)
     const [editando, setEditando] = useState<string | null>(null) // "medico|data" da vaga em edição
     const formRef = useRef<HTMLDivElement>(null)
+    const [cancelando, setCancelando] = useState<string | null>(null)
+    const [destacados, setDestacados] = useState<string[]>([])
+    const [marca, marcar] = useDestaque()
 
     const nomeMedico = (id: string) => doctors.find(d => String(d.id) === String(id))?.name || "Médico excluído"
     const datasOrdenadas = useMemo(() => [...datas].sort((a, b) => a.getTime() - b.getTime()), [datas])
@@ -70,7 +75,7 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
     }
 
     const handleSave = async () => {
-        if (medicosSel.length === 0 || datas.length === 0) return
+        if (isSaving || medicosSel.length === 0 || datas.length === 0) return
         const qtd = Number.parseInt(maxSlots)
         if (Number.isNaN(qtd) || qtd < 0) {
             avisar("Informe uma quantidade de vagas válida.", "aviso")
@@ -89,11 +94,14 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
 
         setIsSaving(true)
         let falhas = 0
+        const gravadas: string[] = []
         for (const c of combos) {
-            try { await updateDoctorSlot({ doctor_id: c.m, date: c.dia, max_slots: qtd, tipo: modulo }) }
+            try { await updateDoctorSlot({ doctor_id: c.m, date: c.dia, max_slots: qtd, tipo: modulo }); gravadas.push(`${c.m}|${c.dia}`) }
             catch { falhas++ }
         }
         setIsSaving(false)
+        setDestacados(gravadas)
+        marcar("vagas")
         const feitos = combos.length - falhas
         if (falhas === 0) {
             // Feedback em tela cheia e formulário limpo para o próximo lançamento
@@ -116,12 +124,15 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
             perigo: true,
         })
         if (!ok) return
+        setCancelando(`${doctorId}|${dia}`)
         try {
             await deleteDoctorSlot({ doctor_id: doctorId, date: dia, tipo: modulo })
             if (editando === `${doctorId}|${dia}`) { setEditando(null); setMedicosSel([]); setDatas([]); setMaxSlots("") }
             avisar(`Vagas de ${nome} em ${format(dataLocal(dia), "dd/MM")} canceladas.`, "sucesso")
         } catch {
             avisar("Não foi possível cancelar as vagas. Verifique a conexão e tente de novo.", "erro")
+        } finally {
+            setCancelando(null)
         }
     }
 
@@ -144,56 +155,41 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
     const totalVagas = dias.reduce((t, [, l]) => t + l.reduce((a, s) => a + s.max_slots, 0), 0)
 
     const emEdicao = editando !== null
+    const qtdInvalida = maxSlots !== "" && (Number.isNaN(qtdAtual) || qtdAtual < 0)
+    const chaveVaga = (s: { doctor_id: string; date: string }) => `${s.doctor_id}|${s.date.slice(0, 10)}`
+    const linhas = useMemo(() => dias.flatMap(([, l]) => l), [dias])
+    const totalDoDia = (dia: string) => (dias.find(([d]) => d === dia.slice(0, 10))?.[1] || []).reduce((t, s) => t + s.max_slots, 0)
 
     return (
-        <section className="rounded-3xl bg-card border border-border/60 shadow-card overflow-hidden">
-            <header className="flex flex-col md:flex-row md:items-center gap-4 px-6 py-5 border-b border-border/50 bg-gradient-to-r from-teal-600 to-emerald-500 text-white">
-                <div className="flex items-center gap-3 flex-1 min-w-0">
-                    <div className="h-11 w-11 rounded-2xl bg-white/20 ring-1 ring-white/30 grid place-items-center shrink-0">
-                        <CalendarDays className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0">
-                        <h3 className="text-lg font-bold leading-tight">Vagas de {rotulo}</h3>
-                        <p className="text-sm text-teal-50">Quantidade de vagas por médico em cada dia (segunda a sábado)</p>
-                    </div>
-                </div>
-                <div className="flex gap-3">
-                    {[{ r: "Vagas hoje", v: vagasHoje }, { r: "Próximos dias", v: totalVagas }].map(x => (
-                        <div key={x.r} className="px-4 py-2 rounded-2xl bg-white/15 ring-1 ring-white/25">
-                            <p className="text-[11px] font-semibold uppercase tracking-wide text-white/70">{x.r}</p>
-                            <p className="text-xl font-bold tabular-nums leading-tight">{x.v}</p>
-                        </div>
-                    ))}
-                </div>
-            </header>
-
-            <div className="p-5 md:p-6 grid grid-cols-1 xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] gap-6 items-start">
+        <div className="space-y-4">
+            <Grade>
+                <Bloco largura={4} className="md:col-span-12">
                 {/* Definir / editar */}
-                <div ref={formRef} className={cn("rounded-3xl border overflow-hidden transition-colors xl:sticky xl:top-24 shadow-sm", emEdicao ? "border-amber-300 bg-amber-50/40" : "border-border/60 bg-card")}>
-                    <div className={cn("px-5 py-3.5 flex items-center justify-between gap-2 border-b", emEdicao ? "bg-amber-100/70 border-amber-200" : "bg-accent/30 border-border/50")}>
-                        <h4 className={cn("text-sm font-bold flex items-center gap-2", emEdicao ? "text-amber-800" : "text-foreground")}>
-                            {emEdicao ? <><Pencil className="h-4 w-4" /> Editando vagas</> : <><Plus className="h-4 w-4 text-teal-600" /> Definir vagas</>}
+                <div ref={formRef} className={cn("rounded-3xl border transition-colors min-w-0", emEdicao ? "border-amber-300 bg-amber-50" : "border-border/60 bg-card")}>
+                    <div className={cn("px-4 py-3 flex items-center justify-between gap-2 border-b rounded-t-3xl", emEdicao ? "bg-amber-100 border-amber-200" : "bg-card")}>
+                        <h4 className={cn("text-sm font-semibold flex items-center gap-2", emEdicao ? "text-amber-800" : "text-foreground")}>
+                            {emEdicao ? <><Pencil className="h-4 w-4" /> Editando vagas</> : <><Plus className="h-4 w-4 text-muted-foreground" /> Definir vagas</>}
                         </h4>
                         {emEdicao && (
-                            <button onClick={sair} className="text-xs font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1">
+                            <button onClick={sair} className="text-sm font-medium text-secondary-foreground hover:text-foreground inline-flex items-center gap-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
                                 <X className="h-3.5 w-3.5" /> Cancelar edição
                             </button>
                         )}
                     </div>
 
-                    <div className="p-5 space-y-6">
+                    <div className="p-4 space-y-5">
                         {/* 1. Médicos */}
                         <div className="space-y-3">
                             <Passo n={1} titulo="Médicos" detalhe={medicosSel.length > 0 ? `${medicosSel.length} selecionado${medicosSel.length === 1 ? "" : "s"}` : undefined} />
                             <Popover open={medicosAberto} onOpenChange={setMedicosAberto}>
                                 <PopoverTrigger asChild>
-                                    <Button variant="outline" role="combobox" aria-expanded={medicosAberto} className="w-full h-12 rounded-xl justify-between font-medium !bg-white border-slate-300 shadow-sm hover:border-slate-400">
-                                        <span className="flex items-center gap-2 text-slate-600"><Users className="h-4 w-4" />{medicosSel.length === 0 ? "Selecionar médicos" : "Adicionar ou remover médicos"}</span>
+                                    <Button variant="outline" role="combobox" aria-expanded={medicosAberto} className="w-full h-10 rounded-lg justify-between font-medium bg-card border-input">
+                                        <span className="flex items-center gap-2 text-secondary-foreground truncate"><Users className="h-4 w-4" />{medicosSel.length === 0 ? "Selecionar médicos" : "Adicionar ou remover médicos"}</span>
                                         <ChevronsUpDown className="h-4 w-4 opacity-50" />
                                     </Button>
                                 </PopoverTrigger>
-                                <PopoverContent align="start" className="p-0 rounded-2xl shadow-premium z-[300] w-[var(--radix-popover-trigger-width)] min-w-[18rem]">
-                                    <Command className="rounded-2xl">
+                                <PopoverContent align="start" className="p-0 rounded-lg shadow-md z-[300] w-[var(--radix-popover-trigger-width)] min-w-[18rem]">
+                                    <Command className="rounded-lg">
                                         <CommandInput placeholder="Buscar médico..." className="h-11" />
                                         <CommandList className="max-h-64">
                                             <CommandEmpty>Nenhum médico encontrado.</CommandEmpty>
@@ -201,7 +197,7 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                                                 <CommandItem
                                                     value="__todos__ selecionar todos"
                                                     onSelect={() => { setEditando(null); setMedicosSel(medicosSel.length === doctors.length ? [] : doctors.map(d => String(d.id))) }}
-                                                    className="font-semibold text-teal-700"
+                                                    className="font-semibold"
                                                 >
                                                     <Caixa on={medicosSel.length === doctors.length && doctors.length > 0} />
                                                     {medicosSel.length === doctors.length ? "Desmarcar todos" : "Selecionar todos"}
@@ -211,7 +207,7 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                                                     return (
                                                         <CommandItem key={doc.id} value={doc.name} onSelect={() => alternarMedico(String(doc.id))} className="gap-2.5">
                                                             <Caixa on={on} />
-                                                            <span className="uppercase text-[13px] font-medium truncate">{doc.name}</span>
+                                                            <span className="text-sm font-medium truncate">{doc.name}</span>
                                                         </CommandItem>
                                                     )
                                                 })}
@@ -222,21 +218,21 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                             </Popover>
 
                             {medicosSel.length > 0 && (
-                                <ul className="rounded-2xl border border-border/60 bg-accent/20 divide-y divide-border/40 overflow-hidden">
+                                <ul className="rounded-lg border divide-y overflow-hidden">
                                     {medicosSel.map(id => {
                                         const nome = nomeMedico(id)
                                         return (
                                             <li key={id} className="flex items-center gap-3 pl-3 pr-2 py-2 animate-in fade-in slide-in-from-top-1 duration-150">
-                                                <span className="h-8 w-8 shrink-0 rounded-lg bg-teal-100 text-teal-700 grid place-items-center text-[11px] font-bold">{iniciais(nome)}</span>
-                                                <span className="flex-1 min-w-0 truncate text-[13px] font-semibold uppercase text-foreground">{nome}</span>
-                                                <button onClick={() => alternarMedico(id)} aria-label={`Remover ${nome}`} className="h-7 w-7 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 grid place-items-center transition-colors">
+                                                <span className="h-8 w-8 shrink-0 rounded-md bg-muted text-secondary-foreground grid place-items-center text-xs font-semibold">{iniciais(nome)}</span>
+                                                <span className="flex-1 min-w-0 truncate text-sm font-semibold text-foreground">{nome}</span>
+                                                <button onClick={() => alternarMedico(id)} aria-label={`Remover ${nome}`} className="h-8 w-8 shrink-0 rounded-md text-muted-foreground hover:text-destructive hover:bg-red-50 grid place-items-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
                                                     <X className="h-4 w-4" />
                                                 </button>
                                             </li>
                                         )
                                     })}
-                                    <li className="px-3 py-1.5 text-right bg-card/60">
-                                        <button onClick={() => setMedicosSel([])} className="text-xs font-semibold text-slate-500 hover:text-red-600">Remover todos</button>
+                                    <li className="px-3 py-1.5 text-right bg-muted">
+                                        <button onClick={() => setMedicosSel([])} className="text-xs font-medium text-secondary-foreground hover:text-destructive rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">Remover todos</button>
                                     </li>
                                 </ul>
                             )}
@@ -245,24 +241,14 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                         {/* 2. Dias */}
                         <div className="space-y-3">
                             <Passo n={2} titulo="Dias" detalhe={datas.length > 0 ? `${datas.length} selecionado${datas.length === 1 ? "" : "s"}` : undefined} />
-                            <div className="flex gap-2">
-                                <Popover open={calendarioAberto} onOpenChange={setCalendarioAberto}>
-                                    <PopoverTrigger asChild>
-                                        <Button variant="outline" className="flex-1 h-12 rounded-xl justify-start font-medium !bg-white border-slate-300 shadow-sm hover:border-slate-400 text-slate-600">
-                                            <CalendarIcon className="mr-2 h-4 w-4" />
-                                            {datas.length === 0 ? "Escolher dias" : "Adicionar ou remover dias"}
-                                        </Button>
-                                    </PopoverTrigger>
-                                    <PopoverContent className="w-auto p-0 z-[300]">
-                                        <Calendar
-                                            mode="multiple"
-                                            selected={datas}
-                                            onSelect={(ds) => { setEditando(null); setDatas(ds ?? []) }}
-                                            initialFocus
-                                            disabled={(date) => date.getDay() === 0 || date < startOfToday()}
-                                        />
-                                    </PopoverContent>
-                                </Popover>
+                            <div className="flex justify-center rounded-xl border bg-card">
+                                <Calendar
+                                    mode="multiple"
+                                    locale={ptBR}
+                                    selected={datas}
+                                    onSelect={(ds) => { setEditando(null); setDatas(ds ?? []) }}
+                                    disabled={(date) => date.getDay() === 0 || date < startOfToday()}
+                                />
                             </div>
                             <div className="flex flex-wrap gap-1.5">
                                 {[
@@ -277,7 +263,7 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                                     },
                                 ].map(a => (
                                     <button key={a.r} onClick={() => { setEditando(null); setDatas(a.f()) }}
-                                        className="h-8 px-3 rounded-full text-xs font-semibold border border-slate-300 bg-white text-slate-700 hover:border-teal-500 hover:text-teal-700 transition-colors">
+                                        className="h-8 px-3 rounded-md text-xs font-medium border border-input bg-card text-secondary-foreground hover:bg-muted transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
                                         {a.r}
                                     </button>
                                 ))}
@@ -285,9 +271,9 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                             {datas.length > 0 && (
                                 <div className="flex flex-wrap gap-1.5">
                                     {datasOrdenadas.map(d => (
-                                        <span key={d.getTime()} className="h-8 pl-3 pr-1.5 rounded-full bg-teal-50 border border-teal-200 text-xs font-semibold text-teal-800 inline-flex items-center gap-1 animate-in fade-in zoom-in-95 duration-150">
+                                        <span key={d.getTime()} className="h-8 pl-3 pr-1.5 rounded-md bg-muted border text-xs font-medium text-foreground inline-flex items-center gap-1 animate-in fade-in duration-150">
                                             <span className="capitalize">{format(d, "EEE dd/MM", { locale: ptBR })}</span>
-                                            <button onClick={() => setDatas(l => l.filter(x => x.getTime() !== d.getTime()))} aria-label="Remover dia" className="h-5 w-5 rounded-full hover:bg-teal-100 grid place-items-center"><X className="h-3 w-3" /></button>
+                                            <button onClick={() => setDatas(l => l.filter(x => x.getTime() !== d.getTime()))} aria-label="Remover dia" className="h-6 w-6 rounded-md hover:bg-card grid place-items-center outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"><X className="h-3 w-3" /></button>
                                         </span>
                                     ))}
                                 </div>
@@ -306,140 +292,150 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                                     onKeyDown={(e) => { if (e.key === "Enter") handleSave() }}
                                     min="0"
                                     placeholder="0"
-                                    className="h-14 rounded-xl !bg-white border-slate-300 shadow-sm text-2xl font-bold tabular-nums pl-5 pr-20 focus-visible:border-teal-500 focus-visible:ring-4 focus-visible:ring-teal-500/15 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                    aria-label="Vagas por médico, em cada dia"
+                                    aria-invalid={qtdInvalida || (total > 0 && maxSlots === "")}
+                                    className="h-11 rounded-lg !bg-card border-input text-xl font-semibold tabular-nums pl-4 pr-20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                                 />
                                 <span className="absolute right-5 top-1/2 -translate-y-1/2 text-sm font-medium text-muted-foreground pointer-events-none">vagas</span>
                             </div>
+                            {qtdInvalida && <p role="alert" className="text-xs font-medium text-destructive">Informe uma quantidade de vagas válida (zero ou mais).</p>}
+                            {!qtdInvalida && total > 0 && maxSlots === "" && <p role="alert" className="text-xs font-medium text-destructive">Informe a quantidade de vagas.</p>}
                         </div>
 
                         {/* Resumo */}
-                        <div className={cn("rounded-2xl p-4 text-white transition-colors", total === 0 ? "bg-slate-300" : emEdicao ? "bg-gradient-to-br from-amber-600 to-orange-500" : "bg-gradient-to-br from-teal-700 to-emerald-500")}>
+                        <div className={cn("rounded-lg border p-3 transition-colors", total === 0 ? "border-dashed" : emEdicao ? "bg-card border-amber-300" : "bg-muted")}>
                             {total === 0 ? (
-                                <p className="text-sm font-semibold text-slate-600">Escolha ao menos um médico e um dia.</p>
+                                <p className="text-sm text-muted-foreground">Escolha ao menos um médico e um dia.</p>
                             ) : (
                                 <div className="flex items-center justify-between gap-3">
-                                    <div className="text-sm leading-snug">
-                                        <p className="font-bold text-lg tabular-nums">
-                                            {(Number.isNaN(qtdAtual) ? 0 : qtdAtual) * total} <span className="text-sm font-medium text-white/80">vagas no total</span>
+                                    <div className="text-sm leading-snug text-foreground">
+                                        <p className="font-semibold text-lg tabular-nums">
+                                            {(Number.isNaN(qtdAtual) ? 0 : qtdAtual) * total} <span className="text-sm font-medium text-muted-foreground">vagas no total</span>
                                         </p>
-                                        <p className="text-white/85 text-xs mt-0.5">
+                                        <p className="text-muted-foreground text-xs mt-0.5">
                                             {Number.isNaN(qtdAtual) ? 0 : qtdAtual} × {medicosSel.length} {medicosSel.length === 1 ? "médico" : "médicos"} × {datas.length} {datas.length === 1 ? "dia" : "dias"}
                                         </p>
                                     </div>
                                     <div className="text-right shrink-0">
-                                        <p className="text-2xl font-bold tabular-nums leading-none">{total}</p>
-                                        <p className="text-[11px] text-white/80 mt-1">{total === 1 ? "registro" : "registros"}</p>
+                                        <p className="text-2xl font-semibold tabular-nums leading-none text-foreground">{total}</p>
+                                        <p className="text-xs text-muted-foreground mt-1">{total === 1 ? "registro" : "registros"}</p>
                                     </div>
                                 </div>
                             )}
                         </div>
-                        {total > 1 && <p className="-mt-3 text-[11px] text-center text-muted-foreground">Vagas que já existem nesses dias serão atualizadas.</p>}
+                        {total > 1 && <p className="-mt-3 text-xs text-center text-muted-foreground">Vagas que já existem nesses dias serão atualizadas.</p>}
 
-                        <Button
-                            className={cn("w-full h-12 rounded-xl font-semibold text-base", emEdicao && "bg-amber-600 hover:bg-amber-700")}
+                        <BotaoOcupado
+                            className="w-full h-10 rounded-lg font-semibold"
                             onClick={handleSave}
-                            disabled={isSaving || total === 0}
+                            ocupado={isSaving}
+                            textoOcupado="Salvando..."
+                            disabled={total === 0 || qtdInvalida || maxSlots === ""}
                         >
-                            {isSaving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : emEdicao ? <Check className="h-4 w-4 mr-2" /> : <Save className="h-4 w-4 mr-2" />}
-                            {isSaving ? "Salvando" : emEdicao ? "Salvar alteração" : "Definir vagas"}
-                        </Button>
+                            {emEdicao ? <Check className="h-4 w-4 mr-2" /> : <Save className="h-4 w-4 mr-2" />}
+                            {emEdicao ? "Salvar alteração" : "Definir vagas"}
+                        </BotaoOcupado>
                     </div>
                 </div>
 
+                </Bloco>
+
                 {/* Vagas definidas */}
-                <div className="space-y-3 min-w-0">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-teal-700">Vagas definidas a partir de hoje</h4>
-                    {dias.length === 0 ? (
-                        <div className="py-14 text-center rounded-2xl border border-dashed border-border/60">
-                            <div className="mx-auto h-12 w-12 rounded-2xl bg-accent/60 grid place-items-center mb-3"><CalendarDays className="h-5 w-5 text-muted-foreground" /></div>
-                            <p className="text-sm font-semibold text-foreground">Nenhuma vaga configurada</p>
-                            <p className="text-xs text-muted-foreground mt-1">Escolha médico, data e quantidade ao lado.</p>
+                <Bloco largura={8}>
+                    <section className="min-w-0 space-y-4 rounded-3xl border border-border/60 bg-card p-4 sm:p-5">
+                        <div>
+                            <h4 className="text-base font-semibold text-foreground">Vagas definidas a partir de hoje</h4>
+                            <p className="text-sm text-muted-foreground">Quantidade por médico em cada dia (segunda a sábado)</p>
                         </div>
-                    ) : (
-                        <div className="space-y-5 max-h-[640px] overflow-y-auto custom-scrollbar pr-1">
-                            {dias.map(([dia, slots]) => {
-                                const d = dataLocal(dia)
-                                return (
-                                    <div key={dia}>
-                                        <p className="text-sm font-bold text-foreground mb-2 flex items-baseline gap-2">
-                                            <span className="capitalize">{rotuloDia(d)}</span>
-                                            <span className="text-xs font-medium text-muted-foreground">{format(d, "dd/MM/yyyy")}</span>
-                                            <span className="ml-auto text-xs font-semibold text-muted-foreground tabular-nums">{slots.reduce((t, s) => t + s.max_slots, 0)} vagas no dia</span>
-                                        </p>
-                                        <div className="grid grid-cols-1 2xl:grid-cols-2 gap-2.5">
-                                            {slots.map(slot => {
-                                                const usadas = ocupadas(slot.doctor_id, dia)
-                                                const pct = slot.max_slots > 0 ? Math.min(100, (usadas / slot.max_slots) * 100) : 0
-                                                const lotada = slot.max_slots > 0 && usadas >= slot.max_slots
-                                                const emEdicaoEste = editando === `${slot.doctor_id}|${dia}`
-                                                const nome = nomeMedico(slot.doctor_id)
-                                                return (
-                                                    <div
-                                                        key={slot.id ?? `${slot.doctor_id}-${dia}`}
-                                                        className={cn("rounded-2xl border p-3.5 flex items-center gap-3 transition-all",
-                                                            emEdicaoEste ? "border-amber-300 bg-amber-50/70 shadow-sm" : "border-border/60 bg-card hover:border-primary/30 hover:shadow-sm")}
-                                                    >
-                                                        <span className="h-11 w-11 shrink-0 rounded-xl bg-teal-50 text-teal-700 grid place-items-center text-sm font-bold">
-                                                            {iniciais(nome)}
-                                                        </span>
-                                                        <div className="flex-1 min-w-0">
-                                                            <div className="flex items-baseline justify-between gap-2">
-                                                                <span className="truncate text-sm font-bold text-foreground uppercase">{nome}</span>
-                                                                <span className="shrink-0 tabular-nums">
-                                                                    <span className={cn("text-lg font-bold", lotada ? "text-red-600" : "text-primary")}>{slot.max_slots}</span>
-                                                                    <span className="text-[11px] text-muted-foreground ml-1">vagas</span>
-                                                                </span>
-                                                            </div>
-                                                            <div className="mt-1.5 h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                                                                <div className={cn("h-full rounded-full transition-all", lotada ? "bg-red-500" : pct > 70 ? "bg-amber-500" : "bg-emerald-500")} style={{ width: `${pct}%` }} />
-                                                            </div>
-                                                            <p className="mt-1 text-[11px] text-muted-foreground">
-                                                                {lotada ? "Lotada" : `${Math.max(0, slot.max_slots - usadas)} livres`} · {usadas} {usadas === 1 ? "agendado" : "agendados"}
-                                                            </p>
-                                                        </div>
-                                                        <button
-                                                            onClick={() => editar(String(slot.doctor_id), dia, slot.max_slots)}
-                                                            className="h-10 px-3 rounded-xl text-xs font-semibold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-400 inline-flex items-center gap-1.5 shrink-0"
-                                                        >
-                                                            <Pencil className="h-3.5 w-3.5" /> Editar
-                                                        </button>
-                                                        <button
-                                                            onClick={() => cancelarVagas(String(slot.doctor_id), dia)}
-                                                            aria-label={`Cancelar vagas de ${nome}`}
-                                                            title="Cancelar vagas"
-                                                            className="h-10 w-10 rounded-xl border border-red-200 bg-white text-red-500 hover:bg-red-50 hover:border-red-300 grid place-items-center shrink-0 transition-colors"
-                                                        >
-                                                            <Trash2 className="h-4 w-4" />
-                                                        </button>
-                                                    </div>
-                                                )
-                                            })}
+                        <FaixaStatus
+                            rotulo="Resumo das vagas"
+                            className="@lg:grid-cols-3"
+                            itens={[
+                                { titulo: `Vagas de ${rotulo} hoje`, valor: vagasHoje, icon: ICONES.vagas },
+                                { titulo: "Vagas de hoje em diante", valor: totalVagas, icon: ICONES.agenda },
+                                { titulo: "Dias com vagas", valor: dias.length, icon: ICONES.data },
+                            ]}
+                        />
+                    </section>
+                    <Listagem
+                        rotulo="Vagas definidas"
+                        tituloNome="Médico"
+                        ordenarPorNome
+                        itens={linhas}
+                        chave={chaveVaga}
+                        nome={s => nomeMedico(s.doctor_id)}
+                        colunas={[
+                            {
+                                id: "dia", titulo: "Dia", valor: s => s.date,
+                                celula: s => {
+                                    const d = dataLocal(s.date)
+                                    return (
+                                        <>
+                                            <span className="block font-semibold capitalize text-foreground">{rotuloDia(d)}</span>
+                                            <span className="block text-xs text-muted-foreground">{format(d, "dd/MM/yyyy")} · {totalDoDia(s.date)} vagas no dia</span>
+                                        </>
+                                    )
+                                },
+                            },
+                            {
+                                id: "vagas", titulo: "Vagas", valor: s => s.max_slots,
+                                celula: s => <span className="text-2xl font-semibold leading-none text-foreground">{s.max_slots}</span>,
+                            },
+                            {
+                                id: "agendados", titulo: "Agendados", valor: s => ocupadas(s.doctor_id, s.date.slice(0, 10)),
+                                celula: s => {
+                                    const usadas = ocupadas(s.doctor_id, s.date.slice(0, 10))
+                                    const pct = s.max_slots > 0 ? Math.min(100, (usadas / s.max_slots) * 100) : 0
+                                    return (
+                                        <div className="min-w-24">
+                                            <span>{usadas} {usadas === 1 ? "agendado" : "agendados"}</span>
+                                            <div aria-hidden className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+                                                <div className={cn("h-full rounded-full", pct >= 100 ? "bg-destructive" : pct > 70 ? "bg-amber-500" : "bg-chart")} style={{ width: `${pct}%` }} />
+                                            </div>
                                         </div>
-                                    </div>
-                                )
-                            })}
-                        </div>
-                    )}
-                </div>
-            </div>
-        {sucesso && <VagasDefinidas dados={sucesso} modulo={modulo} fechar={() => setSucesso(null)} />}
-        </section>
+                                    )
+                                },
+                            },
+                        ]}
+                        status={s => {
+                            const usadas = ocupadas(s.doctor_id, s.date.slice(0, 10))
+                            return s.max_slots > 0 && usadas >= s.max_slots
+                                ? { rotulo: "Lotada", tom: "perigo" }
+                                : { rotulo: `${Math.max(0, s.max_slots - usadas)} livres`, tom: "sucesso" }
+                        }}
+                        acoes={s => {
+                            const dia = s.date.slice(0, 10)
+                            return [
+                                { rotulo: "Editar", icon: Pencil, onClick: () => editar(String(s.doctor_id), dia, s.max_slots) },
+                                { rotulo: "Cancelar vagas", icon: Trash2, perigo: true, ocupado: cancelando === chaveVaga(s), desabilitado: !!cancelando || isSaving, onClick: () => cancelarVagas(String(s.doctor_id), dia) },
+                            ]
+                        }}
+                        selecionado={editando}
+                        destaque={marca ? destacados : null}
+                        porPagina={15}
+                        carregando={isLoading}
+                        vazio={{ titulo: "Nenhuma vaga configurada", dica: "Escolha médico, data e quantidade para definir.", icon: ICONES.vagas }}
+                    />
+                </Bloco>
+            </Grade>
+            {sucesso && <VagasDefinidas dados={sucesso} modulo={modulo} fechar={() => setSucesso(null)} />}
+        </div>
     )
 }
 
 function Passo({ n, titulo, detalhe }: { n: number; titulo: string; detalhe?: string }) {
     return (
         <div className="flex items-center gap-2.5">
-            <span className="h-6 w-6 rounded-full bg-teal-600 text-white grid place-items-center text-xs font-bold shrink-0">{n}</span>
-            <span className="text-sm font-bold text-foreground">{titulo}</span>
-            {detalhe && <span className="ml-auto text-xs font-semibold text-teal-700 bg-teal-50 border border-teal-200 rounded-full px-2.5 py-0.5">{detalhe}</span>}
+            <span className="h-6 w-6 rounded-full bg-muted text-foreground grid place-items-center text-xs font-semibold shrink-0">{n}</span>
+            <span className="text-sm font-semibold text-foreground">{titulo}</span>
+            {detalhe && <span className="ml-auto text-xs font-medium text-secondary-foreground bg-muted border rounded-md px-2 py-0.5">{detalhe}</span>}
         </div>
     )
 }
 
 function Caixa({ on }: { on: boolean }) {
     return (
-        <span className={cn("h-4 w-4 shrink-0 rounded border grid place-items-center transition-colors", on ? "bg-teal-600 border-teal-600 text-white" : "border-slate-300 bg-white")}>
+        <span className={cn("h-4 w-4 shrink-0 rounded border grid place-items-center transition-colors", on ? "bg-primary border-primary text-primary-foreground" : "border-input bg-card")}>
             {on && <Check className="h-3 w-3" />}
         </span>
     )
@@ -453,57 +449,54 @@ function VagasDefinidas({ dados, modulo, fechar }: { dados: { qtd: number; medic
     }, [fechar])
 
     return createPortal(
-        <div role="alertdialog" aria-modal="true" aria-label="Vagas definidas" className="fixed inset-0 z-[400] overflow-y-auto bg-gradient-to-br from-teal-800 via-teal-700 to-emerald-600 text-white animate-in fade-in duration-300">
-            <div className="absolute inset-0 pointer-events-none opacity-30" style={{ background: "radial-gradient(60rem 30rem at 50% -10%, rgba(255,255,255,.35), transparent)" }} />
-            <div className="relative min-h-full grid place-items-center p-6">
-                <div className="w-full max-w-2xl text-center space-y-7 animate-in zoom-in-95 slide-in-from-bottom-4 duration-500">
-                    <div className="relative mx-auto h-28 w-28">
-                        <span className="absolute inset-0 rounded-full bg-white/25 animate-ping" />
-                        <span className="absolute -inset-3 rounded-full bg-white/10" />
-                        <span className="relative h-28 w-28 rounded-full bg-white text-teal-600 grid place-items-center shadow-2xl">
-                            <Check className="h-14 w-14 animate-in zoom-in-50 duration-500 delay-150" strokeWidth={3} />
-                        </span>
-                    </div>
+        <div role="alertdialog" aria-modal="true" aria-label="Vagas definidas" className="fixed inset-0 z-[400] overflow-y-auto bg-black/50 animate-in fade-in duration-200">
+            <div className="min-h-full grid place-items-center p-4">
+                <div className="w-full max-w-lg rounded-xl border bg-card p-5 space-y-4 text-center shadow-lg animate-in zoom-in-95 duration-200">
+                    <span className="mx-auto grid place-items-center h-12 w-12 rounded-full bg-emerald-50 text-emerald-700">
+                        <Check aria-hidden className="h-6 w-6" />
+                    </span>
 
-                    <div className="space-y-2">
-                        <h2 className="text-4xl md:text-5xl font-black tracking-tight">{dados.editou ? "Vagas atualizadas!" : "Vagas definidas!"}</h2>
-                        <p className="text-lg text-teal-50">
+                    <div>
+                        <h2 className="text-base font-semibold text-foreground">{dados.editou ? "Vagas atualizadas!" : "Vagas definidas!"}</h2>
+                        <p className="text-sm text-muted-foreground mt-1">
                             Vagas de {modulo === "Retorno" ? "retorno" : "consulta"} registradas com sucesso.
                         </p>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-3">
+                    <div className="grid grid-cols-3 gap-2">
                         {[
                             { v: dados.qtd, r: dados.qtd === 1 ? "vaga por médico" : "vagas por médico" },
                             { v: dados.medicos.length, r: dados.medicos.length === 1 ? "médico" : "médicos" },
                             { v: dados.dias.length, r: dados.dias.length === 1 ? "dia" : "dias" },
                         ].map(x => (
-                            <div key={x.r} className="rounded-2xl bg-white/15 ring-1 ring-white/25 backdrop-blur px-4 py-4">
-                                <p className="text-4xl font-black tabular-nums">{x.v}</p>
-                                <p className="text-xs font-semibold uppercase tracking-wider text-white/75 mt-1">{x.r}</p>
+                            <div key={x.r} className="rounded-lg border p-3">
+                                <p className="text-2xl font-semibold tabular-nums text-foreground">{x.v}</p>
+                                <p className="text-xs text-muted-foreground mt-0.5">{x.r}</p>
                             </div>
                         ))}
                     </div>
 
-                    <div className="rounded-2xl bg-white/10 ring-1 ring-white/20 p-4 text-left space-y-3">
+                    <div className="rounded-lg border p-3 text-left space-y-3 max-h-[35vh] overflow-y-auto">
                         <div>
-                            <p className="text-[11px] font-bold uppercase tracking-wider text-white/70 mb-1.5">Médicos</p>
+                            <p className="text-xs font-medium text-muted-foreground mb-1.5">Médicos</p>
                             <div className="flex flex-wrap gap-1.5">
-                                {dados.medicos.map(m => <span key={m} className="px-3 py-1 rounded-full bg-white/20 text-xs font-semibold uppercase">{m}</span>)}
+                                {dados.medicos.map(m => <span key={m} className="px-2 py-0.5 rounded-md bg-muted text-xs font-medium text-foreground">{m}</span>)}
                             </div>
                         </div>
                         <div>
-                            <p className="text-[11px] font-bold uppercase tracking-wider text-white/70 mb-1.5">Dias</p>
+                            <p className="text-xs font-medium text-muted-foreground mb-1.5">Dias</p>
                             <div className="flex flex-wrap gap-1.5">
-                                {dados.dias.map(d => <span key={d.getTime()} className="px-3 py-1 rounded-full bg-white/20 text-xs font-semibold capitalize">{format(d, "EEE dd/MM", { locale: ptBR })}</span>)}
+                                {dados.dias.map(d => <span key={d.getTime()} className="px-2 py-0.5 rounded-md bg-muted text-xs font-medium text-foreground capitalize">{format(d, "EEE dd/MM", { locale: ptBR })}</span>)}
                             </div>
                         </div>
                     </div>
 
-                    <button autoFocus onClick={fechar} className="h-14 px-10 rounded-2xl bg-white text-teal-800 text-base font-bold shadow-xl hover:bg-teal-50 active:scale-[0.98] transition-all">
-                        Concluir
-                    </button>
-                    <p className="text-xs text-white/60">Enter ou Esc para fechar</p>
+                    <div>
+                        <button autoFocus onClick={fechar} className="w-full h-10 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-brand-strong transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+                            Concluir
+                        </button>
+                        <p className="mt-2 text-xs text-muted-foreground">Enter ou Esc para fechar</p>
+                    </div>
                 </div>
             </div>
         </div>,

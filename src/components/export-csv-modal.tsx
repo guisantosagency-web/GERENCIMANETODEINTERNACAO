@@ -10,10 +10,10 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
-import { FileSpreadsheet, Download, Filter, CheckCircle2 } from "lucide-react"
+import { FileSpreadsheet, Download, Filter } from "lucide-react"
 import type { Patient } from "@/lib/data"
+import { Selo, ICONES } from "@/components/pagina"
 
 interface ExportCSVModalProps {
   patients: Patient[]
@@ -249,127 +249,81 @@ export function ExportCSVModal({
       <DialogTrigger asChild>
         <Button
           variant="outline"
-          className="gap-2 shadow-md hover:shadow-lg transition-all border-2 hover:border-emerald-500 hover:text-emerald-600 bg-transparent"
+          className="gap-2"
         >
           <FileSpreadsheet className="h-4 w-4" />
           Exportar CSV
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[450px]">
+      <DialogContent className="sm:max-w-[560px] max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-xl">
-            <div className="p-2 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-600">
-              <FileSpreadsheet className="h-5 w-5 text-white" />
+          <div className="flex items-center gap-3 text-left">
+            <Selo icon={ICONES.exportar} />
+            <div>
+              <DialogTitle className="text-base">Exportar para CSV</DialogTitle>
+              <DialogDescription>Exportar dados com base nos filtros aplicados</DialogDescription>
             </div>
-            Exportar para CSV
-          </DialogTitle>
-          <DialogDescription>Exportar dados com base nos filtros aplicados</DialogDescription>
+          </div>
         </DialogHeader>
 
-        <div className="space-y-6 py-4">
-          {/* Filtros ativos */}
-          <div className="space-y-3">
-            <Label className="flex items-center gap-2 text-sm font-medium">
-              <Filter className="h-4 w-4 text-muted-foreground" />
-              Filtros Aplicados
-            </Label>
-
+        {/* Resumo: quantidade + filtros */}
+        <div className="grid sm:grid-cols-[10rem_1fr] gap-3">
+          <div className="rounded-2xl border p-4">
+            <p className="text-xs text-muted-foreground">Registros a exportar</p>
+            <p className="text-3xl font-semibold tabular-nums">{filteredPatients.length}</p>
+          </div>
+          <div className="rounded-2xl border p-4 space-y-2">
+            <p className="flex items-center gap-2 text-sm font-medium">
+              <Filter aria-hidden className="h-4 w-4 text-muted-foreground" />
+              Filtros aplicados
+            </p>
             {hasFilters ? (
               <div className="flex flex-wrap gap-2">
-                {selectedCity && (
-                  <Badge variant="secondary" className="px-3 py-1">
-                    Cidade: {selectedCity}
-                  </Badge>
-                )}
-                {selectedDestination && (
-                  <Badge variant="secondary" className="px-3 py-1">
-                    Destino: {selectedDestination}
-                  </Badge>
-                )}
-                {selectedMonth && (
-                  <Badge variant="secondary" className="px-3 py-1">
-                    Mês: {selectedMonth}
-                  </Badge>
-                )}
-                {selectedYear && (
-                  <Badge variant="secondary" className="px-3 py-1">
-                    Ano: {selectedYear}
-                  </Badge>
-                )}
+                {selectedCity && <Badge variant="secondary">Cidade: {selectedCity}</Badge>}
+                {selectedDestination && <Badge variant="secondary">Destino: {selectedDestination}</Badge>}
+                {selectedMonth && <Badge variant="secondary">Mês: {selectedMonth}</Badge>}
+                {selectedYear && <Badge variant="secondary">Ano: {selectedYear}</Badge>}
               </div>
             ) : (
-              <p className="text-sm text-muted-foreground p-3 bg-muted/50 rounded-lg">
-                Nenhum filtro aplicado - todos os dados serão exportados
-              </p>
+              <p className="text-sm text-muted-foreground">Nenhum filtro aplicado - todos os dados serão exportados</p>
             )}
-          </div>
-
-          {/* Preview */}
-          <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/30 dark:to-teal-950/30 border border-emerald-200 dark:border-emerald-800">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground">Registros a exportar</p>
-                <p className="text-3xl font-bold text-emerald-600">{filteredPatients.length}</p>
-              </div>
-              <div className="p-3 rounded-full bg-emerald-500/10">
-                <CheckCircle2 className="h-8 w-8 text-emerald-500" />
-              </div>
-            </div>
-          </div>
-
-          {/* Info - atualizado para incluir CPF */}
-          <div className="text-xs text-muted-foreground space-y-1 p-3 bg-muted/30 rounded-lg">
-            <p>O arquivo CSV incluirá todas as colunas:</p>
-            <p className="font-medium">
-              Ordem, Data, Paciente, <span className="text-emerald-600 font-bold">CPF</span>, Cidade, Horário, Leito,
-              SUS, Nascimento, Idade, Procedência, Destino, Prontuário, Médico, Procedimento, Recepcionista,{" "}
-              Estado, <span className="text-emerald-600 font-bold">Telefone</span>
-            </p>
           </div>
         </div>
 
-        <div className="flex justify-between w-full mt-4">
-          <Button
-            onClick={exportFullCSV}
-            disabled={filteredPatients.length === 0 || isExportingFull}
-            variant="outline"
-            className="gap-2 border-emerald-200 hover:border-emerald-500 hover:text-emerald-600"
-          >
-            {isExportingFull ? (
-              <>
-                <div className="h-4 w-4 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
-                Gerando...
-              </>
-            ) : (
-              <>
-                <FileSpreadsheet className="h-4 w-4" />
-                DadosPacienteGeral
-              </>
-            )}
-          </Button>
-
-          <div className="flex gap-3">
-            <Button variant="outline" onClick={() => setOpen(false)}>
-              Cancelar
-            </Button>
-            <Button
-              onClick={exportToCSV}
-              disabled={filteredPatients.length === 0 || isExporting}
-              className="gap-2 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700"
-            >
+        {/* Dois formatos, lado a lado */}
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div className="rounded-2xl border p-4 flex flex-col gap-3">
+            <div>
+              <p className="flex items-center gap-2 text-sm font-semibold"><FileSpreadsheet aria-hidden className="h-4 w-4" />Arquivo CSV</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Ordem, Data, Paciente, CPF, Cidade, Horário, Leito, SUS, Nascimento, Idade, Procedência, Destino, Prontuário, Médico, Procedimento, Recepcionista, Estado, Telefone
+              </p>
+            </div>
+            <Button onClick={exportToCSV} disabled={filteredPatients.length === 0 || isExporting} className="mt-auto gap-2">
               {isExporting ? (
-                <>
-                  <div className="h-4 w-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  Exportando...
-                </>
+                <><div className="h-4 w-4 border-2 border-current border-t-transparent rounded-full animate-spin" />Exportando...</>
               ) : (
-                <>
-                  <Download className="h-4 w-4" />
-                  Baixar CSV
-                </>
+                <><Download aria-hidden className="h-4 w-4" />Baixar CSV</>
               )}
             </Button>
           </div>
+          <div className="rounded-2xl border p-4 flex flex-col gap-3">
+            <div>
+              <p className="flex items-center gap-2 text-sm font-semibold"><FileSpreadsheet aria-hidden className="h-4 w-4" />Dados gerais</p>
+              <p className="mt-1 text-xs text-muted-foreground">Todas as colunas do cadastro, incluindo documentos, filiação e endereço.</p>
+            </div>
+            <Button onClick={exportFullCSV} disabled={filteredPatients.length === 0 || isExportingFull} variant="outline" className="mt-auto gap-2">
+              {isExportingFull ? (
+                <><div className="h-4 w-4 border-2 border-current border-t-transparent rounded-full animate-spin" />Gerando...</>
+              ) : (
+                <><FileSpreadsheet aria-hidden className="h-4 w-4" />DadosPacienteGeral</>
+              )}
+            </Button>
+          </div>
+        </div>
+
+        <div className="flex justify-end">
+          <Button variant="outline" onClick={() => setOpen(false)}>Cancelar</Button>
         </div>
       </DialogContent>
     </Dialog>

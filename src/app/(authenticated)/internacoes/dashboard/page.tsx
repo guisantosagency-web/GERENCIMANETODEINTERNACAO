@@ -4,16 +4,19 @@ import { useState, useMemo, useEffect } from "react"
 import { ehPacienteTeste } from "@/lib/paciente-teste"
 import dynamic from "next/dynamic"
 import { useAuth } from "@/lib/auth-context"
-import { StatCard } from "@/components/stat-card"
+import { MiniBarras } from "@/components/central-dashboards/ui"
+import { FaixaStatus, CartaoIndicador, rolarPara } from "@/components/central-dashboards/painel-internacoes"
+import { BarraFerramentas, CabecalhoPagina, ICONES } from "@/components/pagina"
+import { paraIsoData } from "@/lib/periodo"
 import { FilterButtons } from "@/components/filter-buttons"
-import { Users, Bed, Activity, MapPin, Baby, Home, Calendar, ArrowLeft } from "lucide-react"
+import { Activity, MapPin, Baby, Home, ArrowLeft } from "lucide-react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 
 // Import the new client-only charts component with dynamic to avoid SSR issues
 const DashboardCharts = dynamic(() => import("@/components/dashboard-charts").then(m => m.DashboardCharts), {
     ssr: false,
-    loading: () => <div className="h-[600px] w-full flex items-center justify-center animate-pulse bg-card/20 rounded-[2.5rem]">Carregando gráficos...</div>
+    loading: () => <div role="status" className="h-72 w-full flex items-center justify-center rounded-xl border bg-card text-sm text-muted-foreground">Carregando gráficos...</div>
 })
 
 const MONTH_MAP: Record<string, string> = {
@@ -130,54 +133,45 @@ export default function InternacoesDashboard() {
             cities: mapToChart(stats.cityStats, 10),
             procedencias: mapToChart(stats.procedenciaStats, 10),
             destinos: [
-                { name: "UTI", value: stats.utiCount, fill: "#ef4444" },
-                { name: "Enfermaria", value: stats.total - stats.utiCount, fill: "#7c3aed" },
+                { name: "UTI", value: stats.utiCount },
+                { name: "Enfermaria", value: stats.total - stats.utiCount },
             ],
             origens: [
-                { name: "Residência", value: stats.residenciaCount, fill: "#10b981" },
-                { name: "Outros", value: stats.total - stats.residenciaCount, fill: "#3b82f6" },
+                { name: "Residência", value: stats.residenciaCount },
+                { name: "Outros", value: stats.total - stats.residenciaCount },
             ],
             idades: [
-                { name: "Crianças (0-13)", value: stats.childrenCount, fill: "#f59e0b" },
-                { name: "Adultos (14+)", value: stats.total - stats.childrenCount, fill: "#8b5cf6" },
+                { name: "Crianças (0-13)", value: stats.childrenCount },
+                { name: "Adultos (14+)", value: stats.total - stats.childrenCount },
             ]
         }
     }, [stats])
 
+    // Internações por data (as últimas datas com registro), para o mini gráfico
+    const serie = Object.entries(stats.dateStats)
+        .sort(([a], [b]) => paraIsoData(a).localeCompare(paraIsoData(b)))
+        .map(([rotulo, qtd]) => ({ rotulo, qtd }))
+
     if (!mounted) return null
 
     return (
-        <div className="space-y-8 pb-24">
-            {/* Hero Section */}
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
-                <div className="space-y-2">
-                    <Link href="/internacoes" className="inline-flex items-center gap-2 text-primary hover:gap-3 transition-all font-bold text-sm mb-2 group">
-                        <ArrowLeft className="h-4 w-4" />
-                        Voltar para Lista
-                    </Link>
-                    <h1 className="text-5xl lg:text-6xl font-black font-space tracking-tight gradient-text">Dashboard Internações</h1>
-                    <p className="text-muted-foreground font-medium text-lg max-w-xl">Inteligência de dados e monitoramento em tempo real.</p>
-                </div>
+        <div className="space-y-4 pb-16">
+            <CabecalhoPagina
+                icon={ICONES.grafico}
+                titulo="Dashboard de internações"
+                descricao={new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric" })}
+                acoes={
+                    <Button asChild variant="outline" className="h-9 rounded-lg">
+                        <Link href="/internacoes">
+                            <ArrowLeft aria-hidden className="h-4 w-4" />
+                            Voltar para lista
+                        </Link>
+                    </Button>
+                }
+            />
 
-                <div className="flex items-center gap-4 bg-card/40 backdrop-blur-xl border border-border/20 p-2 rounded-3xl shadow-premium">
-                    <div className="flex flex-col items-end px-4">
-                        <span className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Data Atual</span>
-                        <span className="font-bold text-foreground">{new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric" })}</span>
-                    </div>
-                    <div className="h-10 w-[1px] bg-border/20" />
-                    <div className="p-3 rounded-2xl bg-primary shadow-indicator">
-                        <Calendar className="h-6 w-6 text-primary-foreground" />
-                    </div>
-                </div>
-            </div>
-
-            {/* STICKY HEADER CONTAINER */}
-            <div className="sticky top-0 z-40 -mx-4 px-4 py-4 bg-background/40 backdrop-blur-xl border-b border-border/10">
-                <div className="max-w-7xl mx-auto space-y-4">
-                    {/* Filter Bar */}
-                    <div className="p-4 rounded-[2.5rem] glass-card shadow-premium overflow-hidden relative border border-white/10">
-                        <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary via-secondary to-primary opacity-50" />
-                        <FilterButtons
+            <BarraFerramentas fixa>
+                <FilterButtons
                             cities={cities}
                             destinations={destinations}
                             procedencias={procedencias}
@@ -194,20 +188,24 @@ export default function InternacoesDashboard() {
                             onMonthChange={setSelectedMonth}
                             onYearChange={setSelectedYear}
                         />
-                    </div>
+            </BarraFerramentas>
 
-                    {/* Sticky Stats */}
-                    <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-                        <StatCard title="Total" value={stats.total} subtitle="Pacientes" icon={Users} variant="primary" className="!rounded-[1.5rem]" />
-                        <StatCard title="UTI" value={stats.utiCount} subtitle={`${stats.total > 0 ? ((stats.utiCount / stats.total) * 100).toFixed(1) : 0}%`} icon={Bed} variant="secondary" className="!rounded-[1.5rem]" />
-                        <StatCard title="Crianças" value={stats.childrenCount} subtitle="Pediátrico" icon={Baby} variant="accent" className="!rounded-[1.5rem]" />
-                        <StatCard title="Casa" value={stats.residenciaCount} subtitle="Direto" icon={Home} variant="warning" className="!rounded-[1.5rem]" />
-                        <StatCard title="Fluxo" value={Object.keys(stats.dateStats).length} subtitle="Dias" icon={Activity} variant="primary" className="!rounded-[1.5rem]" />
-                        <StatCard title="Região" value={Object.keys(stats.cityStats).length} subtitle="Cidades" icon={MapPin} variant="secondary" className="!rounded-[1.5rem]" />
-                    </div>
+            <div className="grid grid-cols-12 gap-4">
+                <div className="col-span-12 xl:col-span-8 min-w-0 grid">
+                    <FaixaStatus rotulo="Resumo das internações" grade="h-full grid-cols-2 sm:grid-cols-4" itens={[
+                        { titulo: "Total", valor: stats.total, detalhe: "pacientes", icon: ICONES.internacoes, onAbrir: rolarPara("graficos-internacoes"), rotuloAcao: "Ver gráficos" },
+                        { titulo: "UTI", valor: stats.utiCount, detalhe: `${stats.total > 0 ? ((stats.utiCount / stats.total) * 100).toFixed(1) : 0}% do total`, icon: ICONES.uti },
+                        { titulo: "Crianças", valor: stats.childrenCount, detalhe: "pediátrico", icon: Baby },
+                        { titulo: "De residência", valor: stats.residenciaCount, detalhe: "direto", icon: Home },
+                    ]} />
+                </div>
+                <div className="col-span-12 xl:col-span-4 min-w-0 grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
+                    <CartaoIndicador titulo="Dias com internação" valor={Object.keys(stats.dateStats).length} detalhe="dias" icon={Activity}><MiniBarras serie={serie} /></CartaoIndicador>
+                    <CartaoIndicador titulo="Cidades" valor={Object.keys(stats.cityStats).length} detalhe="de origem" icon={MapPin} />
                 </div>
             </div>
 
+            <div id="graficos-internacoes" className="scroll-mt-24">
             <DashboardCharts
                 chartData={chartData}
                 selectedProcedencia={selectedProcedencia}
@@ -215,6 +213,7 @@ export default function InternacoesDashboard() {
                 selectedCity={selectedCity}
                 setSelectedCity={setSelectedCity}
             />
+            </div>
         </div>
     )
 }

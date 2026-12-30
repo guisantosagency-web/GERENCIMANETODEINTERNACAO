@@ -3,22 +3,25 @@
 import type React from "react"
 import { useState, useEffect } from "react"
 import { useAuth, type Receptionist } from "@/lib/auth-context"
+import { ICONES, Selo } from "@/components/pagina"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Pencil, Check, ShieldCheck, ClipboardCheck, PhoneCall } from "lucide-react"
+import { BotaoOcupado } from "@/components/listagem"
+import { avisar } from "@/lib/feedback"
 import { Checkbox } from "@/components/ui/checkbox"
 
 interface EditReceptionistModalProps {
   receptionist: Receptionist
+  onSalvo?: (nome: string) => void
 }
 
-export function EditReceptionistModal({ receptionist }: EditReceptionistModalProps) {
+export function EditReceptionistModal({ receptionist, onSalvo }: EditReceptionistModalProps) {
   const { updateReceptionist } = useAuth()
   const [open, setOpen] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [successMessage, setSuccessMessage] = useState("")
+  const [error, setError] = useState("")
   const [formData, setFormData] = useState({
     name: receptionist.name,
     username: receptionist.username,
@@ -34,7 +37,7 @@ export function EditReceptionistModal({ receptionist }: EditReceptionistModalPro
         allowedModules: receptionist.allowedModules || [],
         allowedSubmodules: receptionist.allowedSubmodules || [],
       })
-      setSuccessMessage("")
+      setError("")
     }
   }, [open, receptionist])
 
@@ -43,39 +46,44 @@ export function EditReceptionistModal({ receptionist }: EditReceptionistModalPro
     if (!formData.name.trim() || !formData.username.trim()) return
 
     setIsSubmitting(true)
-    await updateReceptionist({
-      id: receptionist.id,
-      name: formData.name.trim().toUpperCase(),
-      username: formData.username.trim().toLowerCase(),
-      allowedModules: formData.allowedModules,
-      allowedSubmodules: formData.allowedSubmodules,
-    })
-    setIsSubmitting(false)
-    setSuccessMessage("Recepcionista atualizada com sucesso!")
-    setTimeout(() => {
+    setError("")
+    try {
+      await updateReceptionist({
+        id: receptionist.id,
+        name: formData.name.trim().toUpperCase(),
+        username: formData.username.trim().toLowerCase(),
+        allowedModules: formData.allowedModules,
+        allowedSubmodules: formData.allowedSubmodules,
+      })
+      // Aviso neutro: updateReceptionist não informa se o banco recusou
+      const nome = formData.name.trim().toUpperCase()
+      avisar(`Alterações de ${nome} aplicadas à lista.`, "info")
+      onSalvo?.(nome)
       setOpen(false)
-      setSuccessMessage("")
-    }, 800)
+    } catch (err) {
+      console.error(err)
+      setError("Não foi possível salvar. Tente novamente.")
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-8 w-8 text-primary hover:text-primary hover:bg-primary/10 rounded-lg">
-          <Pencil className="h-4 w-4" />
+        <Button variant="ghost" size="icon" aria-label={`Editar ${receptionist.name}`} title={`Editar ${receptionist.name}`} className="h-11 w-11 sm:h-9 sm:w-9 text-secondary-foreground">
+          <ICONES.editar className="h-4 w-4" />
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-2xl bg-card rounded-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <div className="p-2 rounded-lg bg-primary/10">
-              <Pencil className="h-5 w-5 text-primary" />
-            </div>
+          <DialogTitle className="flex items-center gap-3 text-base">
+            <Selo icon={ICONES.editar} />
             Editar Recepcionista
           </DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-6 pt-4">
-          <div className="space-y-4">
+          <div className="grid sm:grid-cols-2 gap-4 items-start">
             <div className="space-y-2">
               <Label htmlFor="edit-receptionist-name">Nome Completo</Label>
               <Input
@@ -83,7 +91,7 @@ export function EditReceptionistModal({ receptionist }: EditReceptionistModalPro
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                 placeholder="Maria Silva"
-                className="uppercase"
+                className="h-10 uppercase border-input"
                 required
               />
             </div>
@@ -94,17 +102,17 @@ export function EditReceptionistModal({ receptionist }: EditReceptionistModalPro
                 value={formData.username}
                 onChange={(e) => setFormData({ ...formData, username: e.target.value })}
                 placeholder="maria"
-                className="lowercase bg-muted/50"
+                className="h-10 lowercase border-input bg-muted"
                 required
               />
             </div>
           </div>
 
-          <div className="space-y-4 pt-4 border-t border-border/50">
-            <Label className="text-sm font-black uppercase tracking-tight text-primary">Permissões de Acesso</Label>
+          <div className="space-y-4 pt-4 border-t">
+            <p className="text-sm font-semibold text-foreground">Permissões de acesso</p>
 
-            <div className="grid gap-3">
-              <div className="flex items-start space-x-3 p-3 rounded-xl hover:bg-accent/50 transition-colors border border-transparent hover:border-border/50">
+            <div className="grid sm:grid-cols-2 gap-3 items-start">
+              <div className="flex items-start space-x-3 p-3 rounded-lg border hover:bg-muted transition-colors duration-150">
                 <Checkbox
                   id="edit-module-internacoes"
                   checked={formData.allowedModules.includes("INTERNACOES")}
@@ -118,15 +126,15 @@ export function EditReceptionistModal({ receptionist }: EditReceptionistModalPro
                   }}
                 />
                 <Label htmlFor="edit-module-internacoes" className="grid gap-1.5 leading-none cursor-pointer">
-                  <span className="font-bold flex items-center gap-2">
-                    <ShieldCheck className="h-4 w-4 text-primary" />
-                    INTERNAÇÕES
+                  <span className="font-semibold flex items-center gap-2">
+                    <ICONES.internacoes className="h-4 w-4 text-muted-foreground" />
+                    Internações
                   </span>
-                  <span className="text-[10px] text-muted-foreground font-medium">Fluxo de pacientes e dashboard.</span>
+                  <span className="text-xs text-muted-foreground">Fluxo de pacientes e dashboard.</span>
                 </Label>
               </div>
 
-              <div className="flex items-start space-x-3 p-3 rounded-xl hover:bg-accent/50 transition-colors border border-transparent hover:border-border/50">
+              <div className="flex items-start space-x-3 p-3 rounded-lg border hover:bg-muted transition-colors duration-150">
                 <Checkbox
                   id="edit-module-triagem"
                   checked={formData.allowedModules.includes("TRIAGEM")}
@@ -140,16 +148,16 @@ export function EditReceptionistModal({ receptionist }: EditReceptionistModalPro
                   }}
                 />
                 <Label htmlFor="edit-module-triagem" className="grid gap-1.5 leading-none cursor-pointer">
-                  <span className="font-bold flex items-center gap-2">
-                    <ClipboardCheck className="h-4 w-4 text-emerald-500" />
-                    TRIAGEM
+                  <span className="font-semibold flex items-center gap-2">
+                    <ICONES.triagem className="h-4 w-4 text-muted-foreground" />
+                    Triagem
                   </span>
-                  <span className="text-[10px] text-muted-foreground font-medium">Módulo de classificação de risco.</span>
+                  <span className="text-xs text-muted-foreground">Módulo de classificação de risco.</span>
                 </Label>
               </div>
 
-              <div className="space-y-3">
-                <div className="flex items-start space-x-3 p-3 rounded-xl hover:bg-accent/50 transition-colors border border-transparent hover:border-border/50">
+              <div className="space-y-3 sm:col-span-2">
+                <div className="flex items-start space-x-3 p-3 rounded-lg border hover:bg-muted transition-colors duration-150">
                   <Checkbox
                     id="edit-module-recepcao"
                     checked={formData.allowedModules.includes("RECEPCAO")}
@@ -163,18 +171,18 @@ export function EditReceptionistModal({ receptionist }: EditReceptionistModalPro
                     }}
                   />
                   <Label htmlFor="edit-module-recepcao" className="grid gap-1.5 leading-none cursor-pointer">
-                    <span className="font-bold flex items-center gap-2">
-                      <PhoneCall className="h-4 w-4 text-purple-500" />
-                      RECEPÇÃO
+                    <span className="font-semibold flex items-center gap-2">
+                      <ICONES.chamar className="h-4 w-4 text-muted-foreground" />
+                      Recepção
                     </span>
-                    <span className="text-[10px] text-muted-foreground font-medium">Submódulos de atendimento.</span>
+                    <span className="text-xs text-muted-foreground">Submódulos de atendimento.</span>
                   </Label>
                 </div>
 
                 {formData.allowedModules.includes("RECEPCAO") && (
-                  <div className="ml-8 grid grid-cols-1 gap-2 border-l-2 border-purple-500/20 pl-4 py-1 animate-in slide-in-from-left-2 duration-300">
+                  <div className="ml-4 sm:ml-8 grid grid-cols-1 gap-2 border-l-2 pl-4 py-1 animate-in fade-in duration-150">
                     {["EXAMES", "RETORNO", "CONSULTA", "VAGAS_CONSULTA","VAGAS_RETORNO"].map(sub => (
-                      <div key={sub} className="flex items-center space-x-3 p-2 rounded-lg hover:bg-purple-500/5 transition-colors">
+                      <div key={sub} className="flex items-center space-x-3 p-2 rounded-lg hover:bg-muted transition-colors duration-150">
                         <Checkbox
                           id={`edit-sub-${sub}`}
                           checked={formData.allowedSubmodules.includes(sub)}
@@ -187,7 +195,7 @@ export function EditReceptionistModal({ receptionist }: EditReceptionistModalPro
                             }))
                           }}
                         />
-                        <Label htmlFor={`edit-sub-${sub}`} className="text-xs font-bold cursor-pointer">{sub === "VAGAS_CONSULTA" ? "VAGAS DE CONSULTA (definir vagas dos médicos)" : sub === "VAGAS_RETORNO" ? "VAGAS DE RETORNO (definir vagas dos médicos)" : sub}</Label>
+                        <Label htmlFor={`edit-sub-${sub}`} className="text-sm font-medium cursor-pointer">{sub === "VAGAS_CONSULTA" ? "Vagas de consulta (definir vagas dos médicos)" : sub === "VAGAS_RETORNO" ? "Vagas de retorno (definir vagas dos médicos)" : sub.charAt(0) + sub.slice(1).toLowerCase()}</Label>
                       </div>
                     ))}
                   </div>
@@ -196,20 +204,15 @@ export function EditReceptionistModal({ receptionist }: EditReceptionistModalPro
             </div>
           </div>
 
-          {successMessage && (
-            <div className="flex items-center gap-2 text-sm text-emerald-600 bg-emerald-500/10 p-4 rounded-xl border border-emerald-500/20 animate-in zoom-in-50 duration-300">
-              <Check className="h-4 w-4" />
-              {successMessage}
-            </div>
-          )}
+          {error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</p>}
 
           <DialogFooter className="gap-2 pt-4">
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+            <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={isSubmitting}>
               Cancelar
             </Button>
-            <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? "Salvando..." : "Salvar Alterações"}
-            </Button>
+            <BotaoOcupado type="submit" ocupado={isSubmitting}>
+              Salvar Alterações
+            </BotaoOcupado>
           </DialogFooter>
         </form>
       </DialogContent>

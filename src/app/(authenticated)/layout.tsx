@@ -10,11 +10,11 @@ import { Header } from "@/components/header"
 import { Footer } from "@/components/footer"
 import { SidebarProvider, useSidebar } from "@/lib/sidebar-context"
 import { TabProvider } from "@/lib/tab-context"
-import { cn } from "@/lib/utils"
+import { Skeleton } from "@/components/ui/skeleton"
 import { consultorioDoUsuario } from "@/lib/consultorio"
 
-const adminRoutes = ["/dashboard", "/internacoes", "/admin", "/triagem", "/recepcao", "/portal", "/pacientes", "/resultados"]
-const userRoutes = ["/dashboard", "/internacoes", "/triagem", "/recepcao", "/portal", "/resultados"]
+const adminRoutes = ["/dashboard", "/internacoes", "/admin", "/triagem", "/recepcao", "/portal", "/pacientes", "/resultados", "/senhas"]
+const userRoutes = ["/dashboard", "/internacoes", "/triagem", "/recepcao", "/portal", "/resultados", "/senhas"]
 
 function AuthenticatedLayoutContent({ children }: { children: React.ReactNode }) {
   const { user, isLoading } = useAuth()
@@ -54,10 +54,14 @@ function AuthenticatedLayoutContent({ children }: { children: React.ReactNode })
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-accent/30 to-background">
-        <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-primary to-secondary animate-pulse" />
-          <p className="text-muted-foreground font-medium">Carregando...</p>
+      <div className="min-h-screen bg-background p-6" role="status" aria-label="Carregando...">
+        <div className="mx-auto max-w-5xl space-y-4">
+          <Skeleton className="h-8 w-48" />
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+            {[0, 1, 2].map(i => <Skeleton key={i} className="h-24 rounded-xl" />)}
+          </div>
+          <Skeleton className="h-56 rounded-xl" />
+          <span className="sr-only">Carregando...</span>
         </div>
       </div>
     )
@@ -73,10 +77,14 @@ function AuthenticatedLayoutContent({ children }: { children: React.ReactNode })
 
   if (!hasAccess) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-accent/30 to-background">
-        <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-primary to-secondary animate-pulse" />
-          <p className="text-muted-foreground font-medium">Redirecionando...</p>
+      <div className="min-h-screen bg-background p-6" role="status" aria-label="Redirecionando...">
+        <div className="mx-auto max-w-5xl space-y-4">
+          <Skeleton className="h-8 w-48" />
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+            {[0, 1, 2].map(i => <Skeleton key={i} className="h-24 rounded-xl" />)}
+          </div>
+          <Skeleton className="h-56 rounded-xl" />
+          <span className="sr-only">Redirecionando...</span>
         </div>
       </div>
     )
@@ -84,14 +92,7 @@ function AuthenticatedLayoutContent({ children }: { children: React.ReactNode })
 
   return (
     <TabProvider>
-      <div className="min-h-screen flex flex-col bg-[#F4F7F9] overflow-x-hidden">
-        {/* Healthcare Light — Subtle ambient */}
-        <div className="fixed inset-0 overflow-hidden pointer-events-none z-0">
-          <div className="ambient-orb floating w-[700px] h-[700px] bg-teal-400/5 -top-48 -right-48" />
-          <div className="ambient-orb floating-slow w-[500px] h-[500px] bg-cyan-400/4 top-1/3 -left-32" />
-          <div className="ambient-orb floating-delay w-[400px] h-[400px] bg-emerald-400/4 bottom-0 right-1/4" />
-        </div>
-
+      <div data-app-shell className="min-h-screen flex flex-col bg-background overflow-x-clip">
         <Sidebar />
         <Header />
         <MainContent>{children}</MainContent>
@@ -101,25 +102,15 @@ function AuthenticatedLayoutContent({ children }: { children: React.ReactNode })
 }
 
 function MainContent({ children }: { children: React.ReactNode }) {
-  const { isCollapsed } = useSidebar()
-
+  const { expandido } = useSidebar()
+  const recuo = expandido ? "lg:pl-64" : "lg:pl-24"
   return (
     <>
-      <main
-        className={cn(
-          "flex-1 relative z-10 transition-all duration-300 ease-in-out mt-16",
-          isCollapsed ? "lg:pl-[72px]" : "lg:pl-64",
-        )}
-      >
-        <div className="p-4 lg:p-8 max-w-[1800px] mx-auto">{children}</div>
+      <main className={`flex-1 min-w-0 relative z-10 mt-20 transition-[padding] duration-200 ${recuo}`}>
+        <div className="px-4 pb-4 lg:pl-2 lg:pr-6 max-w-[1800px] mx-auto">{children}</div>
       </main>
-      <div
-        className={cn(
-          "relative z-10 transition-all duration-300 ease-in-out",
-          isCollapsed ? "lg:pl-[72px]" : "lg:pl-64",
-        )}
-      >
-        <Footer />
+      <div className={`relative z-10 ${recuo}`}>
+        <Footer className="static bg-transparent border-0" />
       </div>
     </>
   )

@@ -4,66 +4,61 @@
 @custom-variant dark (&:is(.dark *));
 
 /* ═══════════════════════════════════════
-   HEALTHCARE LIGHT — Design System v3
-   Inspirado em: Medical Apps, Clean UI, Trust
+   DESIGN SYSTEM HTO — claro, azul e branco clínico
    ═══════════════════════════════════════ */
 :root {
-  /* Refined Light Palette */
-  --background: #F4F7F9;
-  --foreground: #1E293B; /* Slate 800 */
-  
+  --background: #EAEFF6;
+  --foreground: #111418;
+
   --card: #FFFFFF;
-  --card-foreground: #1E293B;
-  
+  --card-foreground: #111418;
+
   --popover: #FFFFFF;
-  --popover-foreground: #1E293B;
+  --popover-foreground: #111418;
 
-  /* Accent Colors - Medical & Trust */
-  --primary: #20B2AA;       /* Soft Teal / Medical Cyan */
+  /* Marca */
+  --primary: #1D4ED8;
   --primary-foreground: #FFFFFF;
-  
-  --secondary: #F8FAFC;     /* Slate 50 */
-  --secondary-foreground: #475569; /* Slate 600 */
-  
-  --accent-cyan: #13B4A6;   /* Richer Teal */
-  --accent-green: #10B981;  /* Success Emerald */
+  --brand-soft: #EDF3FE;
+  --brand-strong: #1E3A8A;
 
-  /* Neutrals */
-  --muted: #F1F5F9;
-  --muted-foreground: #64748B;
-  
-  --accent: #E2E8F0;
-  --accent-foreground: #0F172A;
+  --secondary: #EEF0F3;
+  --secondary-foreground: #374151;
 
-  --destructive: #EF4444;
+  --accent-cyan: #13B4A6;
+  --accent-green: #10B981;
+
+  /* Neutros */
+  --muted: #EEF0F3;
+  --muted-foreground: #545B66;
+
+  --accent: #EEF0F3;
+  --accent-foreground: #111418;
+
+  --destructive: #991B1B;
   --destructive-foreground: #FFFFFF;
 
-  /* Structural Elements */
-  --border: rgba(0, 0, 0, 0.06);
-  --input: #FFFFFF;
-  --ring: #20B2AA;
-  --radius: 1.5rem; /* Softer, standard radius */
+  --border: #E3E9F2;
+  --input: #858D99; /* só para borda de campo */
+  --ring: #1D4ED8;
+  --radius: 0.875rem;
 
-  /* Sidebar Tokens */
+  /* Gráficos */
+  --chart: #2F4F85;
+
+  /* Sidebar */
   --sidebar: #FFFFFF;
-  --sidebar-foreground: #1E293B;
-  --sidebar-primary: #20B2AA;
-  --sidebar-accent: #F8FAFC;
-  --sidebar-border: rgba(0, 0, 0, 0.05);
+  --sidebar-foreground: #111418;
+  --sidebar-primary: #1D4ED8;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #EEF0F3;
+  --sidebar-border: #E3E9F2;
 
   /* Soft Glow Tokens */
   --glass-bg: rgba(255, 255, 255, 0.85);
   --glass-border: rgba(0, 0, 0, 0.05);
-  --glow-primary: 0 10px 40px rgba(32, 178, 170, 0.15);
+  --glow-primary: 0 10px 40px rgba(29, 78, 216, 0.12);
   --glow-teal: 0 10px 30px rgba(19, 180, 166, 0.15);
-}
-
-/* We force light mode behavior by overriding dark */
-.dark {
-  --background: #F4F7F9;
-  --foreground: #1E293B;
-  --card: #FFFFFF;
-  --card-foreground: #1E293B;
 }
 
 @theme inline {
@@ -72,6 +67,9 @@
   --font-space: var(--font-space-grotesk), sans-serif;
   --font-outfit: var(--font-outfit), sans-serif;
   --color-background: var(--background);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-strong: var(--brand-strong);
+  --color-chart: var(--chart);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
@@ -391,4 +389,64 @@
 }
 [data-sonner-toast]:hover .feedback-barra {
   animation-play-state: paused;
+}
+
+/* ─────────────────────────────────────────
+   LISTAGEM (src/components/listagem.tsx)
+───────────────────────────────────────── */
+@keyframes listagem-destaque {
+  0%, 60% { background-color: #FEF3C7; }
+}
+.listagem-linha[data-destaque] {
+  animation: listagem-destaque 4s ease-out;
+}
+@keyframes listagem-progresso {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+.listagem-progresso {
+  animation: listagem-progresso 1.1s ease-in-out infinite;
+}
+/* Sem movimento: o destaque vira cor fixa enquanto durar e a barra fica parada e inteira */
+@media (prefers-reduced-motion: reduce) {
+  .listagem-linha[data-destaque] { background-color: #FEF3C7; }
+  .listagem-progresso { width: 100%; animation: none !important; }
+}
+
+/* Movimento reduzido (a barra dos avisos fica de fora: ela mostra o tempo restante) */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.feedback-barra), *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Campos do sistema interno (inclui painéis abertos no body): cantos suaves e borda clara */
+body:has([data-app-shell]) { --input: #CBD3E1; }
+body:has([data-app-shell]) :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea, [data-slot="select-trigger"], [role="combobox"]) {
+  border-radius: 0.625rem !important;
+}
+
+/* Popups em telas baixas (monitor 1366x768 com a barra do navegador): campos e espaços menores */
+@media (max-height: 760px) {
+  .popup-app :is(input:not([type="checkbox"], [type="radio"]), select) { height: 2.125rem !important; }
+  .popup-app h4 { font-size: 0.875rem; }
+  .popup-app form { padding: 0.75rem 1rem; }
+  .popup-app form > * + * { margin-top: 0.5rem; padding-top: 0.5rem; }
+  .popup-app form section > * + * { margin-top: 0.25rem; }
+  .popup-app label { margin-bottom: 0; }
+  .popup-app > div:first-of-type { padding-block: 0.5rem; }
+  .popup-app > div:first-of-type h3 { font-size: 1.05rem; }
+}
+
+/* Escala da interface interna conforme a tela (tudo é em rem: texto, espaços e campos encolhem juntos) */
+@media (max-width: 1700px) { html:has([data-app-shell]) { font-size: 15px; } }
+@media (max-width: 1440px), (max-height: 760px) { html:has([data-app-shell]) { font-size: 14px; } }
+
+/* Tela baixa: itens do menu lateral menores, para "Sair do sistema" caber */
+@media (max-height: 700px) and (min-width: 1024px) {
+  [data-app-shell] aside :is(nav a, nav button) { min-height: 0; height: 2.125rem; }
+  [data-app-shell] aside nav hr, [data-app-shell] aside nav p { margin-block: 0.125rem; padding-block: 0; }
 }

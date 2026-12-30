@@ -6,11 +6,13 @@ import { useAuth } from "@/lib/auth-context"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { BotaoOcupado } from "@/components/listagem"
+import { avisar } from "@/lib/feedback"
+import { ICONES, Selo } from "@/components/pagina"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog"
-import { UserPlus, ShieldCheck, ClipboardCheck, PhoneCall } from "lucide-react"
 import { Checkbox } from "@/components/ui/checkbox"
 
-export function AddReceptionistModal() {
+export function AddReceptionistModal({ onSalvo }: { onSalvo?: (nome: string) => void }) {
   const [isOpen, setIsOpen] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const { addReceptionist, receptionists } = useAuth()
@@ -55,6 +57,9 @@ export function AddReceptionistModal() {
         allowedSubmodules: formData.allowedSubmodules,
       } as any)
 
+      // Aviso neutro: addReceptionist não informa se o banco recusou
+      avisar(`${formData.name.toUpperCase()} foi adicionada à lista.`, "info")
+      onSalvo?.(formData.name.toUpperCase())
       setIsOpen(false)
       setFormData({
         name: "",
@@ -75,22 +80,20 @@ export function AddReceptionistModal() {
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline" className="gap-2 shadow-sm bg-transparent hover:bg-primary/5 hover:border-primary">
-          <UserPlus className="h-4 w-4" />
+        <Button variant="outline" className="h-9 gap-2 bg-card border-input">
+          <ICONES.novo className="h-4 w-4" />
           Nova Recepcionista
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-2xl bg-card rounded-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <div className="p-2 rounded-lg bg-primary/10">
-              <UserPlus className="h-5 w-5 text-primary" />
-            </div>
+          <DialogTitle className="flex items-center gap-3 text-base">
+            <Selo icon={ICONES.recepcionista} />
             Cadastrar Nova Recepcionista
           </DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-6 pt-4">
-          <div className="space-y-4">
+          <div className="grid sm:grid-cols-2 gap-4 items-start">
             <div className="space-y-2">
               <Label htmlFor="name">Nome Completo *</Label>
               <Input
@@ -99,6 +102,7 @@ export function AddReceptionistModal() {
                 onChange={(e) => handleNameChange(e.target.value)}
                 required
                 placeholder="Ex: Maria Silva"
+                className="h-10 border-input"
               />
             </div>
             <div className="space-y-2">
@@ -112,17 +116,16 @@ export function AddReceptionistModal() {
                 }}
                 required
                 placeholder="Usuário será gerado do nome"
-                className="bg-muted/50"
+                className="h-10 border-input bg-muted"
               />
-              {error && <p className="text-sm text-destructive">{error}</p>}
             </div>
           </div>
 
-          <div className="space-y-4 pt-4 border-t border-border/50">
-            <Label className="text-sm font-black uppercase tracking-tight text-primary">Permissões de Acesso</Label>
+          <div className="space-y-4 pt-4 border-t">
+            <p className="text-sm font-semibold text-foreground">Permissões de acesso</p>
 
-            <div className="grid gap-3">
-              <div className="flex items-start space-x-3 p-3 rounded-xl hover:bg-accent/50 transition-colors border border-transparent hover:border-border/50">
+            <div className="grid sm:grid-cols-2 gap-3 items-start">
+              <div className="flex items-start space-x-3 p-3 rounded-lg border hover:bg-muted transition-colors duration-150">
                 <Checkbox
                   id="module-internacoes"
                   checked={formData.allowedModules.includes("INTERNACOES")}
@@ -136,15 +139,15 @@ export function AddReceptionistModal() {
                   }}
                 />
                 <Label htmlFor="module-internacoes" className="grid gap-1.5 leading-none cursor-pointer">
-                  <span className="font-bold flex items-center gap-2">
-                    <ShieldCheck className="h-4 w-4 text-primary" />
-                    INTERNAÇÕES
+                  <span className="font-semibold flex items-center gap-2">
+                    <ICONES.internacoes className="h-4 w-4 text-muted-foreground" />
+                    Internações
                   </span>
-                  <span className="text-[10px] text-muted-foreground font-medium">Fluxo de pacientes e dashboard.</span>
+                  <span className="text-xs text-muted-foreground">Fluxo de pacientes e dashboard.</span>
                 </Label>
               </div>
 
-              <div className="flex items-start space-x-3 p-3 rounded-xl hover:bg-accent/50 transition-colors border border-transparent hover:border-border/50">
+              <div className="flex items-start space-x-3 p-3 rounded-lg border hover:bg-muted transition-colors duration-150">
                 <Checkbox
                   id="module-triagem"
                   checked={formData.allowedModules.includes("TRIAGEM")}
@@ -158,16 +161,16 @@ export function AddReceptionistModal() {
                   }}
                 />
                 <Label htmlFor="module-triagem" className="grid gap-1.5 leading-none cursor-pointer">
-                  <span className="font-bold flex items-center gap-2">
-                    <ClipboardCheck className="h-4 w-4 text-emerald-500" />
-                    TRIAGEM
+                  <span className="font-semibold flex items-center gap-2">
+                    <ICONES.triagem className="h-4 w-4 text-muted-foreground" />
+                    Triagem
                   </span>
-                  <span className="text-[10px] text-muted-foreground font-medium">Módulo de classificação de risco.</span>
+                  <span className="text-xs text-muted-foreground">Módulo de classificação de risco.</span>
                 </Label>
               </div>
 
-              <div className="space-y-3">
-                <div className="flex items-start space-x-3 p-3 rounded-xl hover:bg-accent/50 transition-colors border border-transparent hover:border-border/50">
+              <div className="space-y-3 sm:col-span-2">
+                <div className="flex items-start space-x-3 p-3 rounded-lg border hover:bg-muted transition-colors duration-150">
                   <Checkbox
                     id="module-recepcao"
                     checked={formData.allowedModules.includes("RECEPCAO")}
@@ -181,18 +184,18 @@ export function AddReceptionistModal() {
                     }}
                   />
                   <Label htmlFor="module-recepcao" className="grid gap-1.5 leading-none cursor-pointer">
-                    <span className="font-bold flex items-center gap-2">
-                      <PhoneCall className="h-4 w-4 text-purple-500" />
-                      RECEPÇÃO
+                    <span className="font-semibold flex items-center gap-2">
+                      <ICONES.chamar className="h-4 w-4 text-muted-foreground" />
+                      Recepção
                     </span>
-                    <span className="text-[10px] text-muted-foreground font-medium">Submódulos de atendimento.</span>
+                    <span className="text-xs text-muted-foreground">Submódulos de atendimento.</span>
                   </Label>
                 </div>
 
                 {formData.allowedModules.includes("RECEPCAO") && (
-                  <div className="ml-8 grid grid-cols-1 gap-2 border-l-2 border-purple-500/20 pl-4 py-1 animate-in slide-in-from-left-2 duration-300">
+                  <div className="ml-4 sm:ml-8 grid grid-cols-1 gap-2 border-l-2 pl-4 py-1 animate-in fade-in duration-150">
                     {["EXAMES", "RETORNO", "CONSULTA", "VAGAS_CONSULTA","VAGAS_RETORNO"].map(sub => (
-                      <div key={sub} className="flex items-center space-x-3 p-2 rounded-lg hover:bg-purple-500/5 transition-colors">
+                      <div key={sub} className="flex items-center space-x-3 p-2 rounded-lg hover:bg-muted transition-colors duration-150">
                         <Checkbox
                           id={`sub-${sub}`}
                           checked={formData.allowedSubmodules.includes(sub)}
@@ -205,7 +208,7 @@ export function AddReceptionistModal() {
                             }))
                           }}
                         />
-                        <Label htmlFor={`sub-${sub}`} className="text-xs font-bold cursor-pointer">{sub === "VAGAS_CONSULTA" ? "VAGAS DE CONSULTA (definir vagas dos médicos)" : sub === "VAGAS_RETORNO" ? "VAGAS DE RETORNO (definir vagas dos médicos)" : sub}</Label>
+                        <Label htmlFor={`sub-${sub}`} className="text-sm font-medium cursor-pointer">{sub === "VAGAS_CONSULTA" ? "Vagas de consulta (definir vagas dos médicos)" : sub === "VAGAS_RETORNO" ? "Vagas de retorno (definir vagas dos médicos)" : sub.charAt(0) + sub.slice(1).toLowerCase()}</Label>
                       </div>
                     ))}
                   </div>
@@ -214,7 +217,7 @@ export function AddReceptionistModal() {
             </div>
           </div>
 
-          <div className="space-y-2 pt-2 border-t border-border/50">
+          <div className="space-y-2 pt-2 border-t">
             <Label htmlFor="password">Senha de Acesso</Label>
             <Input
               id="password"
@@ -222,16 +225,17 @@ export function AddReceptionistModal() {
               onChange={(e) => setFormData((prev) => ({ ...prev, password: e.target.value }))}
               required
             />
-            <p className="text-[10px] text-muted-foreground">Senha padrão: @htocaxias</p>
+            <p className="text-xs text-muted-foreground">Senha padrão: @htocaxias</p>
           </div>
 
+          {error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</p>}
           <DialogFooter className="gap-2 pt-4">
             <Button type="button" variant="outline" onClick={() => setIsOpen(false)} disabled={isSubmitting}>
               Cancelar
             </Button>
-            <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? "Cadastrando..." : "Cadastrar Recepcionista"}
-            </Button>
+            <BotaoOcupado type="submit" ocupado={isSubmitting} textoOcupado="Cadastrando...">
+              Cadastrar Recepcionista
+            </BotaoOcupado>
           </DialogFooter>
         </form>
       </DialogContent>

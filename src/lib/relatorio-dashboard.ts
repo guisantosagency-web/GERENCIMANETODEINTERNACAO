@@ -47,9 +47,9 @@ async function internacoes({ patients, periodo }: Ctx): Promise<SecaoRelatorio> 
   const criancas = l.filter(p => { const i = parseInt(String(p.idade).replace(/\D/g, "")) || 0; return i >= 0 && i <= 13 }).length
   const casa = l.filter(p => { const pr = (p.procedencia || "").toUpperCase(); return p.isResidencia === true || pr.includes("RESID") || pr === "CASA" || pr === "DOMICILIO" }).length
   return {
-    id: "internacoes", titulo: "Internações", cor: "#6d28d9",
+    id: "internacoes", titulo: "Internações", cor: "#1d4ed8",
     serie: serieTemporal(l.map(p => ({ data: paraIsoData(p.data), hora: p.horario })), periodo, "Internações"),
-    donut: { titulo: "Destino", fatias: fatias([["UTI", uti, "#dc2626"], ["Enfermaria", l.length - uti, "#6d28d9"]]) },
+    donut: { titulo: "Destino", fatias: fatias([["UTI", uti, "#dc2626"], ["Enfermaria", l.length - uti, "#1d4ed8"]]) },
     kpis: [{ r: "Internações", v: l.length }, { r: "UTI", v: uti, d: pct(uti, l.length) }, { r: "Crianças (0–13)", v: criancas, d: pct(criancas, l.length) }, { r: "Vieram de casa", v: casa, d: pct(casa, l.length) }, { r: "Cidades de origem", v: new Set(l.map(p => (p.cidadeOrigem || "").toUpperCase())).size }],
     tabelas: [
       { titulo: "Cidades de origem", coluna: "Cidade", linhas: top(conta(l, p => (p.cidadeOrigem || "").trim().toUpperCase())) },
@@ -142,7 +142,7 @@ async function admin({ supabase, patients, periodo }: Ctx): Promise<SecaoRelator
     serie: serieTemporal(l.map(p => ({ data: paraIsoData(p.data), hora: p.horario })), periodo, "Internações"),
     donut: (() => {
       const r = top(conta(l, p => normNome(p.recepcionista)), 5); const resto = l.length - r.reduce((a, x) => a + x[1], 0)
-      const cores = ["#475569", "#0b5d5b", "#6d28d9", "#d97706", "#0891b2"]
+      const cores = ["#475569", "#0b5d5b", "#1d4ed8", "#d97706", "#0891b2"]
       return { titulo: "Internações por recepcionista", fatias: fatias([...r.map((x, i) => [x[0], x[1], cores[i]] as [string, number, string]), ["Outros", resto, "#cbd5e1"]]) }
     })(),
     kpis: [{ r: "Internações", v: l.length }, { r: "Consultas e retornos agendados", v: cons.length }],
@@ -169,126 +169,153 @@ export async function coletarRelatorio(modulos: ModuloRelatorio[], ctx: Ctx): Pr
 }
 
 const esc = (v: any) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+const num = (v: string | number) => (typeof v === "number" ? v.toLocaleString("pt-BR") : esc(v))
+const parte = (a: number, b: number) => (b ? `${((a / b) * 100).toFixed(1).replace(".", ",")}%` : "0%")
+const AZUIS = ["#1e3a8a", "#3b82f6", "#bfdbfe"]
 
-function svgBarras(pontos: [string, number][], cor: string) {
-  const W = 560, H = 150, base = 128, topo = 14, esq = 26
+function svgBarras(pontos: [string, number][]) {
+  const W = 680, H = 125, base = 100, topo = 20
   const max = Math.max(1, ...pontos.map(p => p[1]))
-  if (pontos.length === 0 || pontos.every(p => p[1] === 0)) return `<div class="sem-dados">Sem registros no período</div>`
-  const larg = (W - esq - 6) / pontos.length
+  const larg = W / Math.max(1, pontos.length)
   const passo = Math.ceil(pontos.length / 16)
-  const mostrarValor = pontos.length <= 16
-  const grade = [0, 0.5, 1].map(f => { const y = base - f * (base - topo); return `<line x1="${esq}" x2="${W}" y1="${y}" y2="${y}" stroke="#e2e8f0" stroke-width="0.6"/><text x="${esq - 4}" y="${y + 2.5}" text-anchor="end" font-size="7" fill="#94a3b8">${Math.round(max * f)}</text>` }).join("")
   const barras = pontos.map(([r, v], i) => {
-    const h = (v / max) * (base - topo), x = esq + i * larg + larg * 0.16, w = larg * 0.68
-    return `<rect x="${x.toFixed(1)}" y="${(base - h).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(h, v ? 1 : 0).toFixed(1)}" rx="1.2" fill="${cor}"/>` +
-      (mostrarValor && v ? `<text x="${(x + w / 2).toFixed(1)}" y="${(base - h - 2.5).toFixed(1)}" text-anchor="middle" font-size="7" font-weight="700" fill="#334155">${v}</text>` : "") +
-      (i % passo === 0 ? `<text x="${(x + w / 2).toFixed(1)}" y="${base + 11}" text-anchor="middle" font-size="7" fill="#64748b">${esc(r)}</text>` : "")
+    const h = (v / max) * (base - topo), w = Math.min(46, larg * 0.62), x = i * larg + (larg - w) / 2, meio = (x + w / 2).toFixed(1)
+    return `<rect x="${x.toFixed(1)}" y="${(base - h).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(h, v ? 1.5 : 0).toFixed(1)}" fill="${v === max ? "#1e3a8a" : "#7a9be8"}"/>` +
+      (v && (pontos.length <= 16 || v === max) ? `<text x="${meio}" y="${(base - h - 5).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="600" fill="#0f172a">${num(v)}</text>` : "") +
+      (i % passo === 0 ? `<text x="${meio}" y="${base + 16}" text-anchor="middle" font-size="11" fill="#475569">${esc(r)}</text>` : "")
   }).join("")
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet">${grade}<line x1="${esq}" x2="${W}" y1="${base}" y2="${base}" stroke="#94a3b8" stroke-width="0.8"/>${barras}</svg>`
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%">${barras}<line x1="0" x2="${W}" y1="${base}" y2="${base}" stroke="#0f172a" stroke-width="1"/></svg>`
 }
 
-function svgRosca(fatias: { r: string; v: number; cor: string }[]) {
+/** Distribuição em uma única barra horizontal, com legenda por extenso. */
+function faixaDistribuicao(fatias: { r: string; v: number; cor: string }[]) {
   const total = fatias.reduce((a, f) => a + f.v, 0)
-  if (!total) return `<div class="sem-dados">Sem registros no período</div>`
-  const R = 38, C = 2 * Math.PI * R
-  let acum = 0
-  const arcos = fatias.map(f => { const len = (f.v / total) * C; const el = `<circle cx="50" cy="50" r="${R}" fill="none" stroke="${f.cor}" stroke-width="15" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${(-acum).toFixed(2)}" transform="rotate(-90 50 50)"/>`; acum += len; return el }).join("")
-  const legenda = fatias.map(f => `<li><i style="background:${f.cor}"></i><span>${esc(f.r)}</span><b>${f.v.toLocaleString("pt-BR")}</b><em>${((f.v / total) * 100).toFixed(0)}%</em></li>`).join("")
-  return `<div class="rosca"><svg viewBox="0 0 100 100" width="34mm" height="34mm">${arcos}<text x="50" y="49" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">${total.toLocaleString("pt-BR")}</text><text x="50" y="60" text-anchor="middle" font-size="6.5" fill="#64748b">total</text></svg><ul>${legenda}</ul></div>`
+  if (!total) return ""
+  const cor = (i: number) => AZUIS[i % AZUIS.length]
+  return `<div class="faixa">${fatias.map((f, i) => `<i style="width:${(f.v / total) * 100}%;background:${cor(i)}"></i>`).join("")}</div>
+    <ul class="legenda">${fatias.map((f, i) => `<li><i style="background:${cor(i)}"></i>${esc(f.r)} <b>${num(f.v)}</b> <em>${parte(f.v, total)}</em></li>`).join("")}</ul>`
+}
+
+/** Total que serve de 100% para cada tabela. Zero = sem percentual (na triagem um paciente marca vários exames). */
+function baseDaTabela(s: SecaoRelatorio, i: number) {
+  if (s.id === "triagem") return 0
+  const k = s.id === "entrega" ? i + 1 : s.id === "admin" ? i : 0
+  return Number(s.kpis[k]?.v) || 0
+}
+const MES_EXTENSO: Record<string, string> = { Jan: "janeiro", Fev: "fevereiro", Mar: "março", Abr: "abril", Mai: "maio", Jun: "junho", Jul: "julho", Ago: "agosto", Set: "setembro", Out: "outubro", Nov: "novembro", Dez: "dezembro" }
+
+const UNIDADE: Record<ModuloRelatorio, [string, string]> = {
+  internacoes: ["internação", "internações"], consulta: ["consulta", "consultas"], retorno: ["retorno", "retornos"], exames: ["exame", "exames"],
+  entrega: ["exame", "exames"], triagem: ["triagem", "triagens"], admin: ["internação", "internações"],
+}
+/** Como cada tabela vira frase no resumo do módulo. */
+const DESTAQUE: Record<string, string> = {
+  "Cidades de origem": "Cidade com mais pacientes", "Procedência": "Procedência mais comum", "Por médico": "Médico com mais atendimentos agendados",
+  "Por recepcionista": "Quem mais agendou", "Procedimentos": "Tipo de exame mais frequente", "Municípios": "Município com mais exames",
+  "Quem entregou": "Quem mais entregou resultados", "Aguardando entrega, por exame": "Exame com mais resultados aguardando entrega",
+  "Exames mais solicitados na triagem": "Exame mais solicitado", "Internações por recepcionista": "Quem mais registrou internações",
+  "Consultas e retornos por recepcionista": "Quem mais agendou consultas e retornos",
 }
 
 export function htmlRelatorio(secoes: SecaoRelatorio[], periodo: Periodo, logos: any, emitidoPor?: string) {
-  const logosHtml = ["logo_hto", "logo_instituto", "logo_maranhao", "logo_sus"].map(k => (logos?.[k] ? `<img src="${logos[k]}"/>` : "")).join("")
+  const logosHtml = ["logo_hto", "logo_instituto", "logo_maranhao", "logo_sus"].map(k => (logos?.[k] ? `<img src="${logos[k]}" alt=""/>` : "")).join("")
+  const emissao = format(new Date(), "dd/MM/yyyy 'às' HH:mm")
+  const datas = `${format(parseISO(periodo.inicio), "dd/MM/yyyy")} a ${format(parseISO(periodo.fim), "dd/MM/yyyy")}`
   const nomeCurto = (t: string) => t.split(" —")[0]
-  const corpo = secoes.map((s, idx) => {
-    const cols = s.kpis.length <= 4 ? s.kpis.length : s.kpis.length === 5 ? 5 : 3
+  const temDados = (s: SecaoRelatorio) => s.kpis.some(k => typeof k.v === "number" && k.v > 0)
+  const com = secoes.filter(temDados)
+  const sem = secoes.filter(s => !temDados(s))
+
+  const corpo = com.map((s, idx) => {
+    const pontos = s.serie?.pontos || []
+    const soma = pontos.reduce((a, p) => a + p[1], 0)
+    const pico = pontos.reduce((a, p) => (p[1] > a[1] ? p : a), ["", 0] as [string, number])
+    const principal = s.kpis[0]
+    // Resumo em frases completas, só com números que o próprio relatório já traz
+    const [um, varios] = UNIDADE[s.id]
+    const qtd = (n: number) => `${num(n)} ${n === 1 ? um : varios}`
+    const frases = [`Total no período: <b>${qtd(Number(principal.v) || 0)}</b>.`]
+    if (pontos.length > 1 && pico[1] > 0) {
+      const nome = (r: string) => MES_EXTENSO[r] || (r.endsWith("h") ? r : `dia ${r}`)
+      const picos = pontos.filter(p => p[1] === pico[1]).map(p => nome(p[0]))
+      const quando = picos.length > 1 ? `${picos.slice(0, -1).join(", ")} e ${picos[picos.length - 1]}` : picos[0]
+      frases.push(`Maior movimento: <b>${esc(quando)}</b>, com ${qtd(pico[1])}${picos.length > 1 ? " cada" : ""}.`)
+    }
+    s.tabelas.forEach((t, i) => {
+      const [primeiro] = t.linhas
+      if (!primeiro) return
+      const base = baseDaTabela(s, i)
+      const unidade = s.id === "triagem" || t.titulo.startsWith("Consultas e retornos") ? "" : ` ${primeiro[1] === 1 ? um : varios}`
+      frases.push(`${esc(DESTAQUE[t.titulo] || t.titulo)}: <b>${esc(primeiro[0])}</b>, com ${num(primeiro[1])}${unidade}${base ? ` (${parte(primeiro[1], base)} do total)` : ""}.`)
+    })
     return `
-    <section style="--c:${s.cor}">
-      <div class="sec-topo"><span class="num">${String(idx + 1).padStart(2, "0")}</span><h2>${esc(s.titulo)}</h2><span class="per">${esc(periodo.rotulo)}</span></div>
-      <div class="kpis" style="grid-template-columns:repeat(${cols},1fr)">${s.kpis.map(k => `
-        <div class="kpi"><span class="r">${esc(k.r)}</span><b>${esc(k.v)}</b><i>${k.d ? `${esc(k.d)} do total` : "&nbsp;"}</i></div>`).join("")}
+    <section class="modulo">
+      <div class="abre">
+        <h2><span>${idx + 1}.</span> ${esc(nomeCurto(s.titulo))}</h2>
+        <ul class="texto">${frases.map(f => `<li>${f}</li>`).join("")}</ul>
+        <table class="indic"><tbody><tr>${s.kpis.map(k => `<td><b>${num(k.v)}</b><span>${esc(k.r)}</span>${k.d ? `<em>${esc(k.d.replace(".", ","))}</em>` : ""}</td>`).join("")}</tr></tbody></table>
       </div>
-      <div class="graficos">
-        <div class="caixa grande"><p class="tab-t">${esc(s.serie?.titulo || "Evolução")}</p>${svgBarras(s.serie?.pontos || [], s.cor)}</div>
-        <div class="caixa"><p class="tab-t">${esc(s.donut?.titulo || "Distribuição")}</p>${svgRosca(s.donut?.fatias || [])}</div>
-      </div>
-      <div class="tabelas ${s.tabelas.length > 1 ? "duas" : ""}">${s.tabelas.map(t => {
-        const max = Math.max(1, ...t.linhas.map(l => l[1]))
+      ${soma > 0 ? `<figure><figcaption>${esc(s.serie!.titulo)}</figcaption>${svgBarras(pontos)}</figure>` : ""}
+      ${s.donut?.fatias.length ? `<figure><figcaption>${esc(s.donut.titulo)}</figcaption>${faixaDistribuicao(s.donut.fatias)}</figure>` : ""}
+      <div class="tabelas">${s.tabelas.map((t, i) => {
+        if (!t.linhas.length) return ""
+        const base = baseDaTabela(s, i)
+        const demais = base - t.linhas.reduce((a, l) => a + l[1], 0)
+        const linha = (nome: string, q: number, classe = "") => `<tr class="${classe}"><td>${esc(nome)}</td><td class="n">${num(q)}</td>${base ? `<td class="n p">${parte(q, base)}</td>` : ""}</tr>`
         return `
-        <div class="tab">
-          <p class="tab-t">${esc(t.titulo)}</p>
-          <table><thead><tr><th class="pos">#</th><th>${esc(t.coluna)}</th><th class="barra"></th><th class="n">Qtd.</th></tr></thead><tbody>
-          ${t.linhas.length ? t.linhas.map(([n, q], i) => `<tr><td class="pos">${i + 1}</td><td>${esc(n)}</td><td class="barra"><div><i style="width:${(q / max) * 100}%"></i></div></td><td class="n">${q.toLocaleString("pt-BR")}</td></tr>`).join("") : `<tr><td colspan="4" class="vazio">Sem registros no período</td></tr>`}
-          </tbody></table>
-        </div>`
+        <table class="lista">
+          <thead><tr><th colspan="3" class="nome-tabela">${esc(t.titulo)}</th></tr><tr><th>${esc(t.coluna)}</th><th class="n">Qtd.</th>${base ? `<th class="n">%</th>` : ""}</tr></thead>
+          <tbody>${t.linhas.map(([n, q]) => linha(n, q)).join("")}${base && demais > 0 ? linha("Demais", demais) : ""}${base ? linha("Total", base, "total") : ""}</tbody>
+        </table>`
       }).join("")}</div>
     </section>`
   }).join("")
 
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Relatório de indicadores — ${esc(periodo.rotulo)}</title><style>
-    @page { size: A4 portrait; margin: 13mm 12mm 15mm; @bottom-left { content: "Ambulatório Digital · HTO Caxias"; font: 7.5pt "Segoe UI", Arial, sans-serif; color: #94a3b8; } @bottom-right { content: "Página " counter(page) " de " counter(pages); font: 7.5pt "Segoe UI", Arial, sans-serif; color: #94a3b8; } }
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"/><title>Relatório de indicadores — ${esc(datas)}</title><style>
+    @page { size: A4 portrait; margin: 10mm 16mm 12mm; @bottom-right { content: "Página " counter(page) " de " counter(pages); font: 7.5pt "Segoe UI", Arial, sans-serif; color: #475569; } }
     * { box-sizing: border-box; }
-    body { font-family: "Segoe UI", Arial, sans-serif; color: #1e293b; margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; font-size: 9pt; }
-    @media screen { body { max-width: 210mm; margin: 0 auto; padding: 14mm 12mm; } }
-    .capa { position: relative; overflow: hidden; height: 268mm; break-after: page; display: flex; flex-direction: column; justify-content: space-between; padding: 12mm 12mm 10mm; color: #fff; border-radius: 3mm; background: linear-gradient(155deg, #06292a 0%, #0b4a49 55%, #0e6663 100%); }
-    .capa::before { content: ""; position: absolute; width: 150mm; height: 150mm; border-radius: 50%; right: -55mm; top: -45mm; background: radial-gradient(circle, rgba(142,209,204,.28), rgba(142,209,204,0) 68%); }
-    .capa::after { content: ""; position: absolute; width: 120mm; height: 120mm; border-radius: 50%; left: -50mm; bottom: 40mm; border: 1.2mm solid rgba(142,209,204,.14); box-shadow: 0 0 0 9mm rgba(142,209,204,.05); }
-    .capa > * { position: relative; z-index: 1; }
-    .logos { display: inline-flex; gap: 4mm; height: 15mm; align-items: center; background: #fff; border-radius: 2.4mm; padding: 2mm 4mm; } .logos img { height: 100%; width: auto; }
-    .capa .topo { display: flex; justify-content: space-between; align-items: center; }
-    .inst { text-align: right; font-size: 8pt; line-height: 1.5; color: #a8d8d4; } .inst b { display: block; font-size: 9.5pt; color: #fff; }
-    .capa .meio small { display: block; font-size: 8pt; letter-spacing: 3px; text-transform: uppercase; color: #8ed1cc; font-weight: 700; }
-    .capa h1 { font-size: 40pt; line-height: 1.05; margin: 4mm 0 5mm; letter-spacing: -1px; font-weight: 700; }
-    .capa .traco { width: 24mm; height: 1.4mm; background: #8ed1cc; border-radius: 1mm; margin-bottom: 6mm; }
-    .capa .periodo { font-size: 17pt; font-weight: 600; } .capa .datas { font-size: 10pt; color: #a8d8d4; margin-top: 1.5mm; }
-    .capa .destaques { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3mm; }
-    .capa .dest { display: flex; align-items: center; gap: 3.4mm; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-left: 1.6mm solid var(--c); border-radius: 2mm; padding: 3mm 4mm; }
-    .capa .dest .n { font-size: 8pt; font-weight: 700; color: #8ed1cc; width: 6mm; }
-    .capa .dest .t { flex: 1; } .capa .dest .t span { display: block; font-size: 7pt; text-transform: uppercase; letter-spacing: .8px; color: #a8d8d4; font-weight: 700; }
-    .capa .dest .t em { font-style: normal; font-size: 10.5pt; font-weight: 600; }
-    .capa .dest b { font-size: 17pt; line-height: 1; }
-    .capa .rodape-capa { display: flex; justify-content: space-between; font-size: 8pt; color: #a8d8d4; border-top: 1px solid rgba(255,255,255,.18); padding-top: 4mm; }
-    .capa .rodape-capa b { color: #fff; font-weight: 600; }
-    section { margin-bottom: 8mm; break-inside: avoid; }
-    section + section { break-before: page; }
-    .sec-topo { display: flex; align-items: center; gap: 3mm; padding: 2.4mm 3.6mm; background: var(--c); color: #fff; border-radius: 2mm; margin-bottom: 4mm; }
-    .num { background: rgba(255,255,255,.22); font-weight: 700; font-size: 9pt; padding: .8mm 2.2mm; border-radius: 1.2mm; }
-    h2 { margin: 0; font-size: 13pt; flex: 1; } .per { font-size: 8pt; opacity: .85; font-weight: 600; }
-    .kpis { display: grid; gap: 3mm; margin-bottom: 4.5mm; }
-    .kpi { border: 1px solid #e2e8f0; border-top: 2.5px solid var(--c); border-radius: 2mm; padding: 2.6mm 3.2mm; background: #fff; }
-    .kpi .r { display: block; font-size: 6.8pt; text-transform: uppercase; letter-spacing: .7px; color: #64748b; font-weight: 700; }
-    .kpi b { display: block; font-size: 18pt; line-height: 1.15; color: var(--c); margin: 1mm 0 .3mm; } .kpi i { font-style: normal; font-size: 7.3pt; color: #94a3b8; }
-    .graficos { display: grid; grid-template-columns: 1.7fr 1fr; gap: 4mm; margin-bottom: 4.5mm; }
-    .caixa { border: 1px solid #e2e8f0; border-radius: 2mm; padding: 3mm 3.4mm; background: #fff; }
-    .tab-t { margin: 0 0 2mm; font-size: 8.5pt; font-weight: 700; color: #334155; }
-    .sem-dados { color: #94a3b8; font-style: italic; text-align: center; padding: 12mm 0; font-size: 8pt; }
-    .rosca { display: flex; align-items: center; gap: 3mm; } .rosca ul { list-style: none; margin: 0; padding: 0; flex: 1; font-size: 8pt; }
-    .rosca li { display: grid; grid-template-columns: 3mm 1fr auto auto; gap: 1.6mm; align-items: center; padding: .9mm 0; } .rosca li i { width: 2.6mm; height: 2.6mm; border-radius: .6mm; } .rosca li b { color: #0f172a; } .rosca li em { font-style: normal; color: #94a3b8; width: 8mm; text-align: right; }
-    .tabelas { display: grid; grid-template-columns: 1fr; gap: 4.5mm; } .tabelas.duas { grid-template-columns: 1fr 1fr; }
-    table { border-collapse: collapse; width: 100%; font-size: 8pt; }
-    th { text-align: left; font-size: 6.8pt; text-transform: uppercase; letter-spacing: .6px; color: #64748b; padding: 1.4mm 1.8mm; border-bottom: 1.5px solid #cbd5e1; }
-    td { padding: 1.4mm 1.8mm; border-bottom: 1px solid #edf1f5; } tbody tr:nth-child(even) td { background: #f8fafc; }
-    .pos { width: 5mm; color: #94a3b8; font-weight: 700; } .n { text-align: right; font-weight: 700; width: 13mm; color: #0f172a; }
-    .barra { width: 20mm; } .barra div { height: 1.9mm; background: #e2e8f0; border-radius: 1mm; overflow: hidden; } .barra i { display: block; height: 100%; background: var(--c); border-radius: 1mm; }
-    .vazio { color: #94a3b8; text-align: center; padding: 4mm; font-style: italic; }
-    .assin { margin-top: 6mm; font-size: 7.5pt; color: #94a3b8; text-align: center; border-top: 1px solid #e2e8f0; padding-top: 3mm; }
+    body { font-family: "Segoe UI", Arial, sans-serif; color: #0f172a; margin: 0; font-size: 9.5pt; line-height: 1.5; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .fixo-topo, .fixo-pe { position: fixed; left: 0; right: 0; } .fixo-topo { top: 0; } .fixo-pe { bottom: 0; }
+    .timbre { display: flex; justify-content: space-between; align-items: center; gap: 6mm; height: 21mm; padding-bottom: 3mm; border-bottom: .8mm solid #1e3a8a; }
+    .logos { display: flex; gap: 5mm; align-items: center; height: 17mm; } .logos img { max-height: 100%; max-width: 34mm; width: auto; }
+    .inst { text-align: right; font-size: 8pt; line-height: 1.45; color: #475569; } .inst b { display: block; font-size: 10.5pt; color: #1e3a8a; }
+    .pe { border-top: .3mm solid #94a3b8; padding-top: 2mm; height: 8mm; font-size: 7.3pt; color: #475569; }
+    table { border-collapse: collapse; width: 100%; }
+    .folha > thead > tr > td, .folha > tfoot > tr > td, .folha > tbody > tr > td { padding: 0; border: 0; } .esp-topo { height: 29mm; } .esp-pe { height: 12mm; }
+    .titulo { text-align: center; margin: 2mm 0 8mm; }
+    .titulo h1 { margin: 0; font-size: 20pt; line-height: 1.15; color: #1e3a8a; } .titulo p { margin: 1mm 0 0; color: #475569; font-size: 9pt; }
+    h2 { font-size: 13pt; color: #1e3a8a; margin: 0 0 2.5mm; padding-bottom: 1.5mm; border-bottom: .35mm solid #1e3a8a; } h2 span { margin-right: 1.5mm; }
+    h3 { font-size: 10pt; margin: 0 0 2mm; color: #1e3a8a; text-transform: uppercase; letter-spacing: .6px; }
+    .texto { margin: 0 0 4mm; padding-left: 4.5mm; line-height: 1.45; }
+    th { text-align: left; font-size: 7.5pt; text-transform: uppercase; letter-spacing: .5px; color: #475569; font-weight: 700; padding: 1.6mm 2mm; border-bottom: .35mm solid #0f172a; }
+    td { padding: 1.5mm 2mm; border-bottom: .2mm solid #d7dee9; vertical-align: top; }
+    .n { text-align: right; white-space: nowrap; width: 22mm; font-variant-numeric: tabular-nums; } .p { color: #475569; }
+    .resumo td { padding: 2.4mm 2mm; } .resumo td.n { font-weight: 700; font-size: 11pt; }
+    .indic { table-layout: fixed; margin-bottom: 4mm; border-top: .35mm solid #1e3a8a; border-bottom: .35mm solid #1e3a8a; background: #f4f7fd; }
+    .indic td { border: 0; border-left: .2mm solid #cbd5e1; text-align: center; padding: 2mm 1.5mm; } .indic td:first-child { border-left: 0; }
+    .indic b { display: block; font-size: 17pt; line-height: 1.15; color: #1e3a8a; } .indic span { display: block; font-size: 7.5pt; color: #334155; line-height: 1.3; margin-top: 1mm; } .indic em { display: block; font-style: normal; font-size: 7pt; color: #64748b; }
+    figure { margin: 0 0 3mm; break-inside: avoid; } figcaption { font-weight: 700; font-size: 9pt; margin-bottom: 2mm; }
+    .faixa { display: flex; height: 6mm; gap: .5mm; } .faixa i { display: block; height: 100%; }
+    .legenda { list-style: none; display: flex; flex-wrap: wrap; gap: 2mm 7mm; margin: 2.5mm 0 0; padding: 0; font-size: 8.5pt; } .legenda i { display: inline-block; width: 2.8mm; height: 2.8mm; margin-right: 1.5mm; } .legenda em { font-style: normal; color: #64748b; }
+    .tabelas { display: grid; grid-template-columns: 1fr 1fr; gap: 0 7mm; align-items: start; } .lista { margin-bottom: 4mm; font-size: 8pt; line-height: 1.35; } .lista td { padding: .7mm 1.5mm; } .lista th { padding: 1.2mm 1.5mm; } .lista .n { width: 12mm; } .lista .nome-tabela { padding: 0 0 1mm; } .lista tr { break-inside: avoid; } .nome-tabela { border: 0; text-transform: none; letter-spacing: 0; font-size: 9pt; color: #0f172a; padding: 0 0 1mm; }
+    .total td { font-weight: 700; border-bottom: .35mm solid #0f172a; }
+    .modulo { break-before: page; } .tabelas { break-inside: avoid; } .abre { break-inside: avoid; }
+    .nota { margin-top: 3mm; font-size: 8pt; color: #475569; }
+    .assinaturas { display: grid; grid-template-columns: 1fr 1fr; gap: 18mm; margin-top: 12mm; break-inside: avoid; } .assinaturas div { border-top: .25mm solid #0f172a; padding-top: 2mm; text-align: center; font-size: 8pt; }
+    @media screen { .modulo { margin-top: 16mm; padding-top: 8mm; border-top: 2px dashed #cbd5e1; } html { background: #e2e8f0; } body { width: 210mm; margin: 8mm auto; padding: 14mm 16mm; background: #fff; box-shadow: 0 2px 16px rgba(15,23,42,.18); } .fixo-topo, .fixo-pe { position: static; } .esp-topo, .esp-pe { height: 0; } .fixo-topo { margin-bottom: 8mm; } .fixo-pe { margin-top: 10mm; } .folha { display: block; } .fixo-pe { order: 9; } body { display: flex; flex-direction: column; } }
   </style></head><body>
-    <div class="capa">
-      <div class="topo"><div class="logos">${logosHtml}</div><div class="inst"><b>Hospital de Traumatologia e Ortopedia — Caxias</b>Ambulatório Digital</div></div>
-      <div class="meio">
-        <small>Gestão e indicadores</small>
-        <h1>Relatório de<br/>indicadores</h1>
-        <div class="traco"></div>
-        <div class="periodo">${esc(periodo.rotulo)}</div>
-        <div class="datas">${format(parseISO(periodo.inicio), "dd/MM/yyyy")} a ${format(parseISO(periodo.fim), "dd/MM/yyyy")}</div>
-      </div>
-      <div class="destaques">${secoes.map((sc, i) => `
-        <div class="dest" style="--c:${sc.cor}"><span class="n">${String(i + 1).padStart(2, "0")}</span><div class="t"><span>${esc(sc.kpis[0]?.r || "")}</span><em>${esc(nomeCurto(sc.titulo))}</em></div><b>${esc(sc.kpis[0]?.v ?? "")}</b></div>`).join("")}
-      </div>
-      <div class="rodape-capa"><span>Emitido em <b>${format(new Date(), "dd/MM/yyyy 'às' HH:mm")}</b>${emitidoPor ? ` por <b>${esc(emitidoPor)}</b>` : ""}</span><span>Ambulatório Digital · HTO Caxias</span></div>
-    </div>
-    ${corpo}
-    <div class="assin">Os registros do paciente de teste não são contabilizados. Documento gerado automaticamente pelo Ambulatório Digital.</div>
+    <div class="fixo-topo"><div class="timbre"><div class="logos">${logosHtml}</div><div class="inst"><b>Hospital de Traumatologia e Ortopedia — Caxias</b>Ambulatório Digital<br/>Atendimento pelo SUS</div></div></div>
+    <table class="folha"><thead><tr><td><div class="esp-topo"></div></td></tr></thead><tfoot><tr><td><div class="esp-pe"></div></td></tr></tfoot><tbody><tr><td>
+      <div class="titulo"><h1>Relatório de indicadores</h1><p>Período de ${datas}</p></div>
+      <h3>Síntese do período</h3>
+      <table class="resumo"><thead><tr><th>Módulo</th><th>Indicador</th><th class="n">Total</th></tr></thead><tbody>
+        ${com.map((s, i) => `<tr><td>${i + 1}. ${esc(nomeCurto(s.titulo))}</td><td>${esc(s.kpis[0].r)}</td><td class="n">${num(s.kpis[0].v)}</td></tr>`).join("")}
+      </tbody></table>
+      ${sem.length ? `<p class="nota">Sem registros no período: ${sem.map(s => esc(nomeCurto(s.titulo))).join(", ")}.</p>` : ""}
+      ${corpo}
+      <div class="assinaturas"><div>${esc(emitidoPor || "")}<br/>Responsável pela emissão</div><div><br/>Direção</div></div>
+    </td></tr></tbody></table>
+    <div class="fixo-pe"><div class="pe">Hospital de Traumatologia e Ortopedia — Caxias · Documento gerado pelo Ambulatório Digital em ${emissao}</div></div>
     <script>window.onload = function () { setTimeout(function () { window.print(); }, 600); };</script>
   </body></html>`
 }

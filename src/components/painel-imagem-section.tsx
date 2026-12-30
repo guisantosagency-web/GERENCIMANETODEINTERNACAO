@@ -3,9 +3,10 @@
 import type React from "react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { createBrowserClient } from "@supabase/ssr"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
+import { Secao } from "@/components/central-dashboards/ui"
+import { EstadoVazio, ICONES } from "@/components/pagina"
 import { Button } from "@/components/ui/button"
-import { MonitorPlay, Upload, Trash2, Loader2, ImageIcon, ExternalLink, Crop, X, Maximize, Plus, Timer } from "lucide-react"
+import { Upload, Loader2, ImageIcon, ExternalLink, Crop, Maximize, Timer } from "lucide-react"
 
 // Imagens exibidas em rodízio no Painel de Chamada (/painel) quando não há chamada na tela.
 // Cada imagem fica na tabela settings numa chave própria ("painel_imagem:<data>"), como data URL.
@@ -88,7 +89,7 @@ function Recortador({ src, onCancelar, onConfirmar, salvando }: {
   }
 
   const pct = (v: number) => `${v * 100}%`
-  const alca = "absolute h-4 w-4 rounded-sm bg-white border-2 border-teal-500 shadow"
+  const alca = "absolute h-5 w-5 rounded-sm bg-white border-2 border-primary"
 
   return (
     <div className="space-y-3">
@@ -105,7 +106,7 @@ function Recortador({ src, onCancelar, onConfirmar, salvando }: {
         <img ref={imgRef} src={src} alt="Imagem para recortar" className="block max-h-[60vh] max-w-full" draggable={false} />
         {/* Escurece fora do recorte */}
         <div
-          className="absolute border-2 border-teal-400 cursor-move"
+          className="absolute border-2 border-white cursor-move"
           style={{
             left: pct(recorte.x), top: pct(recorte.y), width: pct(recorte.w), height: pct(recorte.h),
             boxShadow: "0 0 0 9999px rgba(2, 6, 23, 0.6)",
@@ -128,7 +129,7 @@ function Recortador({ src, onCancelar, onConfirmar, salvando }: {
           Imagem inteira
         </Button>
         <Button variant="ghost" onClick={onCancelar} disabled={salvando} className="gap-2">
-          <X className="h-4 w-4" />
+          <ICONES.fechar className="h-4 w-4" />
           Cancelar
         </Button>
       </div>
@@ -216,17 +217,19 @@ export function PainelImagemSection() {
   }
 
   return (
-    <Card className="border-border/50 shadow-premium">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <MonitorPlay className="h-5 w-5 text-primary" />
-          Imagens do Painel de Chamada
-        </CardTitle>
-        <CardDescription>
-          Aparecem na TV quando não há chamada na tela. Com mais de uma, elas se revezam. Ao enviar, você escolhe a parte da imagem que vai aparecer.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <Secao
+      icon={ICONES.painelTv}
+      titulo="Imagens do painel de chamada (TV)"
+      detalhe="Aparecem na TV quando não há chamada na tela"
+      acao={
+        <Button variant="outline" onClick={() => window.open("/painel", "painel-chamada")} className="gap-2">
+          <ExternalLink className="h-4 w-4" />
+          Abrir painel
+        </Button>
+      }
+    >
+      <div className="space-y-4">
+        <p className="text-sm text-muted-foreground">Com mais de uma, elas se revezam. Ao enviar, você escolhe a parte da imagem que vai aparecer.</p>
         {paraRecortar ? (
           <Recortador
             src={paraRecortar}
@@ -237,65 +240,58 @@ export function PainelImagemSection() {
         ) : (
           <>
             {carregando ? (
-              <div className="aspect-video w-full max-w-xl rounded-xl border border-border/50 bg-slate-950 flex items-center justify-center">
-                <Loader2 className="h-8 w-8 animate-spin text-slate-500" />
+              <div className="aspect-video w-full max-w-xl rounded-2xl border bg-muted flex items-center justify-center">
+                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               </div>
             ) : imagens.length === 0 ? (
-              <div className="aspect-video w-full max-w-xl rounded-xl border border-border/50 bg-slate-950 flex flex-col items-center justify-center gap-2 text-slate-500">
-                <ImageIcon className="h-10 w-10" />
-                <span className="text-sm font-medium">Nenhuma imagem configurada</span>
-                <span className="text-xs">Sem imagem, o painel continua mostrando a última chamada.</span>
-              </div>
+              <EstadoVazio icon={ImageIcon} titulo="Nenhuma imagem configurada" dica="Sem imagem, o painel continua mostrando a última chamada." className="border-dashed shadow-none" />
             ) : (
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                 {imagens.map((im, i) => (
-                  <div key={im.key} className="group relative aspect-video rounded-xl border border-border/50 bg-slate-950 overflow-hidden">
+                  <div key={im.key} className="relative aspect-video rounded-lg border bg-foreground overflow-hidden">
                     <img src={im.src} alt={`Imagem ${i + 1} do painel`} className="h-full w-full object-contain" />
-                    <span className="absolute left-2 top-2 rounded-md bg-black/60 px-2 py-0.5 text-[10px] font-bold text-white">{i + 1}</span>
+                    <span className="absolute left-2 top-2 rounded-md bg-black/70 px-2 py-0.5 text-xs font-semibold text-white">{i + 1}</span>
                     <button
                       onClick={() => remover(im.key)}
                       disabled={salvando}
                       title="Remover imagem"
-                      className="absolute right-2 top-2 h-8 w-8 flex items-center justify-center rounded-lg bg-black/60 text-white hover:bg-red-600 transition-colors"
+                      aria-label={`Remover imagem ${i + 1}`}
+                      className="absolute right-2 top-2 h-8 w-8 flex items-center justify-center rounded-lg bg-black/70 text-white hover:bg-destructive transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <ICONES.excluir className="h-4 w-4" />
                     </button>
                   </div>
                 ))}
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
               <input ref={inputRef} type="file" accept="image/*" onChange={handleFile} className="hidden" />
               <Button onClick={() => inputRef.current?.click()} disabled={salvando || carregando} className="gap-2">
-                {salvando ? <Loader2 className="h-4 w-4 animate-spin" /> : imagens.length ? <Plus className="h-4 w-4" /> : <Upload className="h-4 w-4" />}
+                {salvando ? <Loader2 className="h-4 w-4 animate-spin" /> : imagens.length ? <ICONES.novo className="h-4 w-4" /> : <Upload className="h-4 w-4" />}
                 {imagens.length ? "Adicionar imagem" : "Enviar imagem"}
               </Button>
               {imagens.length > 1 && (
-                <label className="flex items-center gap-2 h-10 px-3 rounded-md border border-border/60 text-sm">
+                <label className="flex items-center gap-2 h-10 px-3 rounded-lg border border-input text-sm">
                   <Timer className="h-4 w-4 text-muted-foreground" />
                   Trocar a cada
                   <select
                     value={segundos}
                     onChange={e => mudarTempo(parseInt(e.target.value))}
                     disabled={salvando}
-                    className="bg-transparent font-semibold outline-none"
+                    className="bg-transparent font-semibold rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {[10, 15, 20, 30, 45, 60].map(n => <option key={n} value={n}>{n} segundos</option>)}
                   </select>
                 </label>
               )}
-              <Button variant="ghost" onClick={() => window.open("/painel", "painel-chamada")} className="gap-2">
-                <ExternalLink className="h-4 w-4" />
-                Abrir painel
-              </Button>
             </div>
             <p className="text-xs text-muted-foreground">
               O painel aberto na TV atualiza as imagens sozinho em até 1 minuto.
             </p>
           </>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </Secao>
   )
 }

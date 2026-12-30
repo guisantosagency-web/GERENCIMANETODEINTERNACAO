@@ -3,34 +3,29 @@
 import React, { createContext, useContext, useState, useEffect } from "react"
 
 interface SidebarContextType {
-  isCollapsed: boolean
-  toggleSidebar: () => void
+  /** Menu lateral aberto com os nomes (só no desktop). */
+  expandido: boolean
+  alternar: () => void
 }
 
 const SidebarContext = createContext<SidebarContextType | undefined>(undefined)
 
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
-  const [isCollapsed, setIsCollapsed] = useState(false)
+  const [expandido, setExpandido] = useState(false)
 
-  // Persist state
+  // Lembra a escolha neste computador
   useEffect(() => {
-    const saved = localStorage.getItem("sidebar-collapsed")
-    if (saved) setIsCollapsed(saved === "true")
+    setExpandido(localStorage.getItem("sidebar-expandida") === "true")
   }, [])
 
-  const toggleSidebar = () => {
-    setIsCollapsed((prev) => {
-      const newState = !prev
-      localStorage.setItem("sidebar-collapsed", String(newState))
-      return newState
+  const alternar = () => {
+    setExpandido((v) => {
+      localStorage.setItem("sidebar-expandida", String(!v))
+      return !v
     })
   }
 
-  return (
-    <SidebarContext.Provider value={{ isCollapsed, toggleSidebar }}>
-      {children}
-    </SidebarContext.Provider>
-  )
+  return <SidebarContext.Provider value={{ expandido, alternar }}>{children}</SidebarContext.Provider>
 }
 
 export function useSidebar() {

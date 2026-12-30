@@ -5,25 +5,26 @@ import { maskCPF, maskCNS, maskTel, soDigitos } from "@/lib/mascaras"
 import { createPortal } from "react-dom"
 import { acharVaga, doModulo, type ModuloConsulta } from "@/lib/modulo-consulta"
 import { useAuth } from "@/lib/auth-context"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
+import { Bloco, Grade, ICONES } from "@/components/pagina"
+import { Secao } from "@/components/central-dashboards/ui"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { CalendarIcon, Save, UserCheck, Phone, FileText, Stethoscope, Search, User, X, Check, Loader2, CalendarDays, Plus } from "lucide-react"
 import { format, startOfToday } from "date-fns"
 import { ptBR } from "date-fns/locale"
-import { Calendar } from "@/components/ui/calendar"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { ListaBusca } from "@/components/lista-busca"
+import { CalendarioVagas } from "@/components/calendario-vagas"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { searchMasterPatients, upsertMasterPatient } from "@/lib/patient-search"
 import type { MasterPatient } from "@/lib/patient-search"
 
 import { avisar } from "@/lib/feedback"
+import { BotaoOcupado } from "@/components/listagem"
 export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsulta }) {
     const retorno = modulo === "Retorno"
-    const { user, doctors, receptionists, addConsultation, doctorSlots, consultations, patients } = useAuth()
+    const { user, doctors, receptionists, addConsultation, doctorSlots, consultations, patients, isLoading } = useAuth()
 
     // Recepcionista da conta logada (pelo usuário; se não achar, pelo nome).
     // Só o administrador pode lançar em nome de outra recepcionista.
@@ -43,6 +44,9 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
     })
 
     const [isSaving, setIsSaving] = useState(false)
+    const [tentouEnviar, setTentouEnviar] = useState(false)
+    const [buscando, setBuscando] = useState(false)
+    const [erroBusca, setErroBusca] = useState(false)
 
     // Preenche (e mantém) a recepcionista da conta; o admin pode trocar depois
     useEffect(() => {
@@ -57,6 +61,9 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
     const [showPatientResults, setShowPatientResults] = useState(false)
 
     useEffect(() => {
+        let vivo = true
+        setErroBusca(false)
+        setBuscando(nameSearch.length >= 3)
         const fetchResults = async () => {
             if (nameSearch.length < 3) {
                 setSearchResults([])
@@ -64,12 +71,16 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
             }
             try {
                 const results = await searchMasterPatients(nameSearch)
-                setSearchResults(results)
-            } catch (e) {}
+                if (vivo) setSearchResults(results)
+            } catch (e) {
+                if (vivo) { setSearchResults([]); setErroBusca(true) }
+            } finally {
+                if (vivo) setBuscando(false)
+            }
         }
         
         const timeoutId = setTimeout(fetchResults, 300)
-        return () => clearTimeout(timeoutId)
+        return () => { vivo = false; clearTimeout(timeoutId) }
     }, [nameSearch])
 
     const handleSelectPatient = (p: any) => {
@@ -99,6 +110,8 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
+        if (isSaving) return
+        setTentouEnviar(true)
         if (!formData.patient_name || !formData.doctor_id || !formData.receptionist_name) {
             avisar("Preencha os campos obrigatórios!")
             return
@@ -149,20 +162,21 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
                     date: startOfToday(),
                 })
                 setNameSearch("")
+                setTentouEnviar(false)
             } else {
                 avisar(result.message, "erro")
             }
         } catch (error) {
-            avisar("Erro ao realizar agendamento.")
+            avisar("Erro ao realizar agendamento.", "erro")
         } finally {
             setIsSaving(false)
         }
     }
 
     // Calculate available slots for selected doctor and date
-    const getAvailability = () => {
-        if (!formData.doctor_id || !formData.date) return null
-        const dateStr = format(formData.date, "yyyy-MM-dd")
+    const vagasDe = (dia: Date) => {
+        if (!formData.doctor_id || !dia) return null
+        const dateStr = format(dia, "yyyy-MM-dd")
         const slot = acharVaga(doctorSlots, formData.doctor_id, dateStr, modulo)
         if (!slot) return { max: 0, scheduled: 0, available: 0 }
 
@@ -175,23 +189,29 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
         }
     }
 
-    const availability = getAvailability()
+    const availability = vagasDe(formData.date)
+
+    const medicoEscolhido = doctors.find(d => String(d.id) === String(formData.doctor_id))?.name
+    const resumo = [
+        { icon: ICONES.paciente, rotulo: "Paciente", valor: formData.patient_name },
+        { icon: ICONES.medico, rotulo: "Médico", valor: medicoEscolhido },
+        { icon: ICONES.data, rotulo: "Data", valor: format(formData.date, "EEE, dd/MM/yyyy", { locale: ptBR }) },
+        { icon: ICONES.recepcionista, rotulo: "Recepcionista", valor: formData.receptionist_name },
+    ]
 
     return (
-        <Card className="shadow-premium border-border/50 bg-card/80 backdrop-blur-sm rounded-[2rem] overflow-hidden">
-            <CardHeader className="pb-4">
-                <CardTitle className="text-2xl font-black gradient-text uppercase tracking-tight">{retorno ? "Agendar Retorno" : "Agendar 1ª Consulta"}</CardTitle>
-                <CardDescription className="text-muted-foreground font-bold">Cadastre novos pacientes ou selecione um existente do sistema</CardDescription>
-            </CardHeader>
-            <CardContent>
-                <form onSubmit={handleSubmit} className="space-y-6">
-                    {/* Paciente */}
+        <div className="space-y-4">
+            <form onSubmit={handleSubmit} noValidate>
+                <Grade>
+                    <Bloco largura={8}>
+                        <Secao icon={ICONES.paciente} titulo="Paciente" detalhe="Cadastre um novo ou selecione um existente do sistema">
+                            <div className="space-y-4">
                         <div className="space-y-2 relative">
-                            <Label className="text-sm font-bold ml-1">Nome Completo do Paciente *</Label>
-                            <div className="relative group">
+                            <Label className="text-sm font-medium">Nome Completo do Paciente *</Label>
+                            <div className="relative">
                                 <Input
                                     placeholder="Comece a digitar para buscar ou cadastrar novo..."
-                                    className="rounded-2xl h-12 bg-accent/20 border-border/40 focus:ring-primary/20 pr-10"
+                                    className="h-10 rounded-lg bg-card pr-10"
                                     value={nameSearch || formData.patient_name}
                                     onChange={(e) => {
                                         const val = e.target.value.toUpperCase()
@@ -201,23 +221,35 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
                                     }}
                                     onFocus={() => setShowPatientResults(true)}
                                     required
+                                    aria-label="Nome completo do paciente"
+                                    aria-invalid={tentouEnviar && !formData.patient_name}
                                 />
                                 {nameSearch && (
                                     <button
                                         type="button"
                                         onClick={clearSelectedPatient}
-                                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-accent/40 text-muted-foreground"
+                                        aria-label="Limpar paciente"
+                                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-md hover:bg-muted text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                                     >
                                         <X className="h-4 w-4" />
                                     </button>
                                 )}
                             </div>
 
+                            {tentouEnviar && !formData.patient_name && <p role="alert" className="text-xs font-medium text-destructive">Informe o nome do paciente.</p>}
+                            {nameSearch.length >= 3 && !formData.patient_id && (
+                                <p role="status" className={cn("flex items-center gap-1.5 text-xs", erroBusca ? "text-destructive" : "text-muted-foreground")}>
+                                    {buscando ? <><Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" /> Buscando pacientes...</>
+                                        : erroBusca ? "Não foi possível buscar. Continue digitando para tentar de novo."
+                                        : searchResults.length === 0 ? "Nenhum cadastro encontrado. Será um novo paciente." : null}
+                                </p>
+                            )}
+
                             {/* Search Results Dropdown */}
                             {showPatientResults && searchResults.length > 0 && (
-                                <div className="absolute z-50 w-full mt-2 bg-card border border-border/50 rounded-2xl shadow-premium overflow-hidden animate-in fade-in slide-in-from-top-2">
-                                    <div className="p-2 border-b border-border/10 bg-accent/10 px-4">
-                                        <span className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Pacientes Encontrados</span>
+                                <div className="absolute z-50 w-full mt-1 bg-popover border rounded-lg shadow-md overflow-hidden">
+                                    <div className="py-2 px-4 border-b bg-muted">
+                                        <span className="text-xs font-medium text-muted-foreground">Pacientes encontrados</span>
                                     </div>
                                     <div className="max-h-60 overflow-y-auto">
                                         {searchResults.map(p => (
@@ -225,18 +257,18 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
                                                 key={p.id}
                                                 type="button"
                                                 onClick={() => handleSelectPatient(p)}
-                                                className="w-full flex items-center justify-between p-4 hover:bg-primary/5 text-left border-b border-border/5 last:border-0 transition-colors group"
+                                                className="w-full flex items-center justify-between gap-3 px-4 py-3 hover:bg-muted text-left border-b last:border-0 transition-colors outline-none focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                                             >
-                                                <div className="flex items-center gap-3">
-                                                    <div className="p-2 rounded-xl bg-primary/10 text-primary group-hover:bg-primary group-hover:text-primary-foreground transition-all">
+                                                <div className="flex min-w-0 items-center gap-3">
+                                                    <div className="shrink-0 text-muted-foreground">
                                                         <User className="h-4 w-4" />
                                                     </div>
                                                     <div>
-                                                        <p className="font-black text-foreground uppercase leading-none">{p.full_name}</p>
-                                                        <p className="text-[10px] text-muted-foreground font-bold mt-1">CPF: {p.cpf || "N/A"} | SUS: {p.sus || "N/A"} {p.municipio ? `| ${p.municipio}` : ''}</p>
+                                                        <p className="text-sm font-semibold text-foreground">{p.full_name}</p>
+                                                        <p className="text-xs text-muted-foreground mt-1">CPF: {p.cpf || "N/A"} | SUS: {p.sus || "N/A"} {p.municipio ? `| ${p.municipio}` : ''}</p>
                                                     </div>
                                                 </div>
-                                                <Badge variant="outline" className="rounded-lg text-[9px] font-black uppercase tracking-tighter">Selecionar</Badge>
+                                                <Badge variant="outline" className="rounded-md text-xs font-medium">Selecionar</Badge>
                                             </button>
                                         ))}
                                     </div>
@@ -244,19 +276,19 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
                             )}
 
                             {formData.patient_id && (
-                                <div className="mt-2 flex items-center gap-2 px-4 py-2 bg-emerald-500/10 border border-emerald-500/20 rounded-xl">
-                                    <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                                    <span className="text-xs font-bold text-emerald-600 uppercase tracking-widest">Paciente Vinculado ao Sistema</span>
+                                <div className="mt-2 flex items-center gap-2 text-emerald-700">
+                                    <div className="hidden" />
+                                    <span className="inline-flex items-center gap-1.5 text-xs font-medium"><Check aria-hidden className="h-3.5 w-3.5" />Paciente vinculado ao sistema</span>
                                 </div>
                             )}
                         </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                         <div className="space-y-2">
-                            <Label className="text-sm font-bold ml-1">CPF</Label>
+                            <Label className="text-sm font-medium">CPF</Label>
                             <Input
                                 placeholder="000.000.000-00"
-                                className="rounded-2xl h-12 bg-accent/20 border-border/40 focus:ring-primary/20"
+                                className="h-10 rounded-lg bg-card"
                                 value={formData.cpf}
                                 inputMode="numeric"
                                 onChange={(e) => setFormData({ ...formData, cpf: maskCPF(e.target.value) })}
@@ -264,10 +296,10 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
                         </div>
 
                         <div className="space-y-2">
-                            <Label className="text-sm font-bold ml-1">Nº Cartão SUS</Label>
+                            <Label className="text-sm font-medium">Nº Cartão SUS</Label>
                             <Input
                                 placeholder="000 0000 0000 0000"
-                                className="rounded-2xl h-12 bg-accent/20 border-border/40 focus:ring-primary/20"
+                                className="h-10 rounded-lg bg-card"
                                 value={maskCNS(formData.sus_card)}
                                 inputMode="numeric"
                                 onChange={(e) => setFormData({ ...formData, sus_card: soDigitos(e.target.value).slice(0, 15) })}
@@ -275,132 +307,100 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
                         </div>
 
                         <div className="space-y-2">
-                            <Label className="text-sm font-bold ml-1 flex items-center gap-1.5">
+                            <Label className="text-sm font-medium flex items-center gap-1.5">
                                 <Phone className="h-3.5 w-3.5" />
                                 Telefone
                             </Label>
                             <Input
                                 placeholder="(99) 99999-9999"
-                                className="rounded-2xl h-12 bg-accent/20 border-border/40 focus:ring-primary/20"
+                                className="h-10 rounded-lg bg-card"
                                 value={formData.phone}
                                 inputMode="numeric"
                                 onChange={(e) => setFormData({ ...formData, phone: maskTel(e.target.value) })}
                             />
                         </div>
                     </div>
+                            </div>
+                        </Secao>
 
-                    {/* Agendamento */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                        <div className="space-y-2">
-                            <Label className="text-sm font-bold ml-1 flex items-center gap-1.5">
-                                <Stethoscope className="h-3.5 w-3.5" />
-                                Médico Solicitado *
-                            </Label>
-                            <Select value={formData.doctor_id} onValueChange={(val) => setFormData({ ...formData, doctor_id: val })}>
-                                <SelectTrigger className="w-full rounded-2xl !h-12 bg-accent/20 border-border/40 font-medium">
-                                    <SelectValue placeholder="Selecione..." />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {doctors.map(doc => (
-                                        <SelectItem key={doc.id} value={doc.id}>{doc.name}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
+                        <Secao icon={ICONES.data} titulo={retorno ? "Médico e data do retorno" : "Médico e data da 1ª consulta"} detalhe={format(formData.date, "EEEE, d 'de' MMMM", { locale: ptBR })}>
+                            <div className="mb-4 max-w-md">
+                                <ListaBusca
+                                    valor={medicoEscolhido || ""}
+                                    opcoes={doctors.map(d => d.name)}
+                                    onChange={nome => setFormData(f => ({ ...f, doctor_id: String(doctors.find(d => d.name === nome)?.id ?? "") }))}
+                                    placeholder="Escolha o médico para ver as vagas *"
+                                    buscaPlaceholder="Digite o nome do médico..."
+                                    vazio="Nenhum médico encontrado."
+                                    largura={420}
+                                    className="h-11"
+                                />
+                                {tentouEnviar && !formData.doctor_id && <p role="alert" className="mt-1 text-xs font-medium text-destructive">Selecione o médico.</p>}
+                                {!isLoading && doctors.length === 0 && <p className="mt-1 text-xs text-muted-foreground">Nenhum médico cadastrado.</p>}
+                            </div>
+                            <CalendarioVagas valor={formData.date} onChange={(date) => setFormData(f => ({ ...f, date }))} vagas={vagasDe} />
+                        </Secao>
+                    </Bloco>
 
-                        <div className="space-y-2">
-                            <Label className="text-sm font-bold ml-1 flex items-center gap-1.5">
-                                <CalendarIcon className="h-3.5 w-3.5" />
-                                Data da Consulta *
-                            </Label>
-                            <Popover>
-                                <PopoverTrigger asChild>
-                                    <Button
-                                        variant={"outline"}
-                                        className={cn(
-                                            "w-full rounded-2xl h-12 bg-accent/20 border-border/40 justify-start text-left font-normal",
-                                            !formData.date && "text-muted-foreground"
-                                        )}
-                                    >
-                                        <CalendarIcon className="mr-2 h-4 w-4" />
-                                        {formData.date ? format(formData.date, "dd/MM/yyyy") : <span>Selecione a data</span>}
-                                    </Button>
-                                </PopoverTrigger>
-                                <PopoverContent className="w-auto p-0 rounded-3xl border-border/40 shadow-premium" align="start">
-                                    <Calendar
-                                        mode="single"
-                                        selected={formData.date}
-                                        onSelect={(date) => date && setFormData({ ...formData, date })}
-                                        initialFocus
-                                        locale={ptBR}
-                                    />
-                                </PopoverContent>
-                            </Popover>
-                        </div>
-
-                        <div className="space-y-2">
-                            <Label className="text-sm font-bold ml-1 flex items-center gap-1.5">
-                                <UserCheck className="h-3.5 w-3.5" />
-                                Recepcionista *
-                            </Label>
-                            <Select value={formData.receptionist_name} onValueChange={(val) => setFormData({ ...formData, receptionist_name: val })} disabled={!!daConta && !podeTrocar}>
-                                <SelectTrigger className="w-full rounded-2xl !h-12 bg-accent/20 border-border/40 font-medium">
-                                    <SelectValue placeholder="Selecione..." />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {receptionists.map(rec => (
-                                        <SelectItem key={rec.id} value={rec.name}>{rec.name}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                    </div>
-
-                    {availability && (
-                        <div className={cn(
-                            "p-6 rounded-[2rem] border transition-all duration-500 flex items-center justify-between group",
-                            availability.available > 0
-                                ? "bg-emerald-500/10 border-emerald-500/20"
-                                : "bg-red-500/10 border-red-500/20"
-                        )}>
-                            <div className="flex items-center gap-4">
-                                <div className={cn(
-                                    "p-3 rounded-2xl shadow-premium",
-                                    availability.available > 0 ? "bg-emerald-500 text-white" : "bg-red-500 text-white"
-                                )}>
-                                    <CalendarIcon className="h-5 w-5" />
-                                </div>
-                                <div className="space-y-1">
-                                    <p className="font-black text-foreground uppercase tracking-tight text-lg">Vagas para este dia</p>
-                                    <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest">
-                                        Total: <span className="text-foreground">{availability.max}</span> | Já agendados: <span className="text-foreground">{availability.scheduled}</span>
+                    <Bloco largura={4} className="md:col-span-12 xl:sticky xl:top-20">
+                        <div className="rounded-3xl bg-primary p-5 text-primary-foreground" role="status">
+                            <p className="text-sm font-semibold">Vagas para este dia</p>
+                            {availability ? (
+                                <>
+                                    <p className="mt-3 flex items-baseline gap-2">
+                                        <span className="text-6xl font-semibold tabular-nums leading-none">{availability.available}</span>
+                                        <span className="text-sm text-white/85">{availability.available > 0 ? "Disponíveis" : "Lotado"}</span>
                                     </p>
-                                </div>
-                            </div>
-                            <div className="text-right">
-                                <span className={cn(
-                                    "text-4xl font-black font-space block leading-none",
-                                    availability.available > 0 ? "text-emerald-500" : "text-red-500"
-                                )}>
-                                    {availability.available}
-                                </span>
-                                <span className="text-[10px] font-black uppercase text-muted-foreground tracking-widest">Disponíveis</span>
-                            </div>
+                                    <div aria-hidden className="mt-4 h-2 rounded-full bg-white/25 overflow-hidden">
+                                        <div className="h-full rounded-full bg-white" style={{ width: `${availability.max ? Math.min(100, (availability.scheduled / availability.max) * 100) : 0}%` }} />
+                                    </div>
+                                    <p className="mt-2 text-xs text-white/85">Total: {availability.max} | Já agendados: {availability.scheduled}</p>
+                                </>
+                            ) : <p className="mt-2 text-sm text-white/85">Escolha o médico para ver as vagas.</p>}
                         </div>
-                    )}
+                        <Secao icon={ICONES.formulario} titulo="Resumo">
+                            <div className="space-y-4">
+                                <dl className="space-y-2">
+                                    {resumo.filter(r => r.rotulo !== "Recepcionista").map(r => (
+                                        <div key={r.rotulo} className="flex items-start gap-3 rounded-2xl bg-muted p-3">
+                                            <r.icon aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                                            <div className="min-w-0">
+                                                <dt className="text-xs text-muted-foreground">{r.rotulo}</dt>
+                                                <dd className={cn("text-sm break-words", r.valor ? "font-semibold text-foreground" : "text-muted-foreground")}>{r.valor || "A preencher"}</dd>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </dl>
 
-                    <Button
+                                <div className="space-y-2">
+                                    <Label className="text-sm font-medium flex items-center gap-1.5"><UserCheck className="h-3.5 w-3.5" />Recepcionista *</Label>
+                                    <Select value={formData.receptionist_name} onValueChange={(val) => setFormData({ ...formData, receptionist_name: val })} disabled={!!daConta && !podeTrocar}>
+                                        <SelectTrigger aria-label="Recepcionista" className="w-full !h-10 bg-card"><SelectValue placeholder="Selecione..." /></SelectTrigger>
+                                        <SelectContent>
+                                            {receptionists.map(rec => (<SelectItem key={rec.id} value={rec.name}>{rec.name}</SelectItem>))}
+                                        </SelectContent>
+                                    </Select>
+                                    {tentouEnviar && !formData.receptionist_name && <p role="alert" className="text-xs font-medium text-destructive">Selecione a recepcionista.</p>}
+                                </div>
+
+                    <BotaoOcupado
                         type="submit"
-                        disabled={isSaving || availability?.available === 0}
-                        className="w-full h-16 rounded-[1.5rem] bg-indigo-600 hover:bg-indigo-700 text-white font-black uppercase tracking-widest text-sm shadow-premium transition-all duration-300 disabled:opacity-50"
+                        ocupado={isSaving}
+                        textoOcupado="Agendando..."
+                        disabled={availability?.available === 0}
+                        className="w-full h-12 rounded-full font-semibold text-sm"
                     >
-                        {isSaving ? <Loader2 className="h-5 w-5 mr-3 animate-spin" /> : <Save className="h-5 w-5 mr-3" />}
-                        {isSaving ? "AGENDANDO..." : "CONFIRMAR AGENDAMENTO"}
-                    </Button>
-                </form>
-            </CardContent>
+                        <Save className="h-4 w-4 mr-2" />
+                        Confirmar agendamento
+                    </BotaoOcupado>
+                    {availability?.available === 0 && <p role="alert" className="text-center text-xs font-medium text-destructive">Sem vagas para este médico neste dia.</p>}
+                            </div>
+                        </Secao>
+                    </Bloco>
+                </Grade>
+            </form>
             {confirmado && <AgendamentoConfirmado dados={confirmado} fechar={() => setConfirmado(null)} />}
-        </Card>
+        </div>
     )
 }
 
@@ -426,33 +426,30 @@ function AgendamentoConfirmado({
 
     return createPortal(
         <div className="fixed inset-0 z-[150] grid place-items-center p-4">
-            <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[3px] animate-in fade-in duration-200" onClick={fechar} />
-            <div role="dialog" aria-modal="true" aria-labelledby="agendado-titulo" className="relative w-full max-w-md rounded-3xl bg-white shadow-[0_24px_80px_-12px_rgba(15,23,42,0.45)] overflow-hidden animate-in fade-in zoom-in-95 slide-in-from-bottom-3 duration-300">
-                <div className="relative bg-gradient-to-br from-emerald-500 to-teal-600 px-6 pt-8 pb-14 text-center text-white">
-                    <div className="relative mx-auto h-16 w-16">
-                        <span className="absolute inset-0 rounded-full bg-white/30 animate-ping [animation-iteration-count:2]" />
-                        <span className="relative grid place-items-center h-16 w-16 rounded-full bg-white text-emerald-600 shadow-lg animate-in zoom-in-50 duration-500">
-                            <Check className="h-8 w-8" strokeWidth={3} />
-                        </span>
-                    </div>
-                    <h2 id="agendado-titulo" className="mt-4 text-xl font-bold">Consulta agendada!</h2>
-                    <p className="text-sm text-white/85 mt-1">O agendamento já aparece no Quadro de Controle.</p>
+            <div className="absolute inset-0 bg-black/50 animate-in fade-in duration-200" onClick={fechar} />
+            <div role="dialog" aria-modal="true" aria-labelledby="agendado-titulo" className="relative w-full max-w-md max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl border bg-card shadow-lg animate-in fade-in zoom-in-95 duration-200">
+                <div className="px-5 pt-5 pb-4 text-center">
+                    <span className="mx-auto grid place-items-center h-12 w-12 rounded-full bg-emerald-50 text-emerald-700">
+                        <Check aria-hidden className="h-6 w-6" />
+                    </span>
+                    <h2 id="agendado-titulo" className="mt-3 text-base font-semibold text-foreground">Consulta agendada!</h2>
+                    <p className="text-sm text-muted-foreground mt-1">O agendamento já aparece no Quadro de Controle.</p>
                 </div>
 
-                <div className="-mt-8 mx-5 rounded-2xl bg-white border border-slate-200/80 shadow-sm divide-y divide-slate-100">
+                <div className="mx-5 rounded-lg border divide-y">
                     {linhas.map(({ icone: Icone, rotulo, valor }) => (
-                        <div key={rotulo} className="flex items-center gap-3 px-4 py-3">
-                            <Icone className="h-4 w-4 text-slate-400 shrink-0" />
-                            <span className="text-xs text-slate-500 w-24 shrink-0">{rotulo}</span>
-                            <span className="block min-w-0 text-sm font-semibold text-slate-900 truncate first-letter:uppercase" title={valor}>{valor}</span>
+                        <div key={rotulo} className="flex min-w-0 items-center gap-3">
+                            <Icone className="h-4 w-4 text-muted-foreground shrink-0" />
+                            <span className="text-xs text-muted-foreground w-24 shrink-0">{rotulo}</span>
+                            <span className="block min-w-0 text-sm font-semibold text-foreground truncate first-letter:uppercase" title={valor}>{valor}</span>
                         </div>
                     ))}
                 </div>
 
                 {dados.restantes !== null && (
                     <p className={cn(
-                        "mx-5 mt-3 text-xs font-semibold rounded-xl px-3 py-2 text-center",
-                        dados.restantes > 0 ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700",
+                        "mx-5 mt-3 text-xs font-medium rounded-lg px-3 py-2 text-center",
+                        dados.restantes > 0 ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800",
                     )}>
                         {dados.restantes > 0
                             ? `Restam ${dados.restantes} ${dados.restantes === 1 ? "vaga" : "vagas"} para este médico neste dia.`
@@ -464,7 +461,7 @@ function AgendamentoConfirmado({
                     <button
                         autoFocus
                         onClick={fechar}
-                        className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-sm shadow-emerald-600/20 transition-all active:scale-[0.98]"
+                        className="w-full h-10 rounded-lg bg-primary text-primary-foreground hover:bg-brand-strong text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                     >
                         <Plus className="h-4 w-4" />
                         Novo agendamento

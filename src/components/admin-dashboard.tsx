@@ -4,12 +4,13 @@ import { useMemo, useState } from "react"
 import { ehPacienteTeste } from "@/lib/paciente-teste"
 import { dentroDoPeriodo, paraIsoData, type Periodo as PeriodoGlobal } from "@/lib/periodo"
 import { format } from "date-fns"
-import {
-  Baby, Home, Database, CalendarCheck, Users, UserCog, Stethoscope,
-  Search, X, Trophy, MapPin, ArrowRight, ChevronDown, ChevronUp,
-} from "lucide-react"
+import { Baby, Home, ArrowRight, ChevronDown, ChevronUp, MapPin } from "lucide-react"
 import { useAuth } from "@/lib/auth-context"
 import { cn } from "@/lib/utils"
+import { Evolucao, FOCO, Secao, montarSerie } from "@/components/central-dashboards/ui"
+import { BarraFerramentas, Bloco, Grade, ICONES } from "@/components/pagina"
+import { FaixaStatus, rolarPara } from "@/components/central-dashboards/painel-internacoes"
+import { Listagem } from "@/components/listagem"
 
 // Visão geral do Admin: indicadores, ranking por recepcionista e cidades de origem.
 // Tudo responde ao período escolhido e, se houver, à recepcionista selecionada no ranking.
@@ -70,7 +71,7 @@ function agrupar<T>(itens: T[], campo: (i: T) => string | null | undefined): Agr
 }
 
 export function AdminDashboard({ onAbrirEquipe, periodoGlobal }: { onAbrirEquipe?: () => void; periodoGlobal?: PeriodoGlobal }) {
-  const { patients: todosPacientes, doctors, receptionists, consultations: todasConsultas } = useAuth()
+  const { patients: todosPacientes, doctors, receptionists, consultations: todasConsultas, isLoading } = useAuth()
   // Paciente de teste nunca entra nos indicadores
   const patients = useMemo(() => todosPacientes.filter(p => !ehPacienteTeste(p.paciente, p.cpf)), [todosPacientes])
   const consultations = useMemo(() => todasConsultas.filter(c => !ehPacienteTeste(c.patient_name, c.cpf)), [todasConsultas])
@@ -117,6 +118,19 @@ export function AdminDashboard({ onAbrirEquipe, periodoGlobal }: { onAbrirEquipe
 
   const cidades = useMemo(() => agrupar(base, p => p.cidadeOrigem).slice(0, 8), [base])
 
+  // Evolução das internações da base atual: por dia até 31 dias de intervalo, senão por mês
+  const evolucao = useMemo(() => {
+    const isos = base.map(p => ({ data: paraIsoData(p.data) || "" })).filter(r => /^\d{4}-\d{2}-\d{2}/.test(r.data))
+    if (isos.length === 0) return { modo: "dia" as const, serie: [] }
+    const datas = isos.map(r => r.data.slice(0, 10)).sort()
+    const fim = new Date(`${datas[datas.length - 1]}T12:00:00`)
+    const dias: string[] = []
+    for (const d = new Date(`${datas[0]}T12:00:00`); d <= fim && dias.length <= 31; d.setDate(d.getDate() + 1)) dias.push(format(d, "yyyy-MM-dd"))
+    const modo = dias.length > 31 ? ("mes" as const) : ("dia" as const)
+    const serie = montarSerie(isos, modo, dias)
+    return { modo, serie: modo === "mes" ? serie.slice(-12) : serie }
+  }, [base])
+
   const consultasHoje = useMemo(() => {
     const hoje = format(new Date(), "yyyy-MM-dd")
     const lista = consultations.filter(c => c.date === hoje)
@@ -139,265 +153,177 @@ export function AdminDashboard({ onAbrirEquipe, periodoGlobal }: { onAbrirEquipe
   const rotuloPeriodo = periodoGlobal ? periodoGlobal.rotulo.toLowerCase() : PERIODOS.find(p => p.value === periodo)!.label.toLowerCase()
 
   return (
-    <div className="space-y-6">
-      {/* Barra de filtros */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-bold text-foreground">Visão geral</h2>
-          <p className="text-sm text-muted-foreground">
-            {selecionada ? (
-              <>Mostrando os registros de <span className="font-semibold text-foreground">{nomeSelecionada}</span></>
-            ) : (
-              <>Internações registradas · {!periodoGlobal && periodo === "tudo" ? "todo o período" : rotuloPeriodo}</>
-            )}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+    <Grade>
+      <Bloco largura={8}>
+        <Secao
+          icon={ICONES.grafico}
+          titulo="Evolução das internações"
+          detalhe={`${evolucao.modo === "mes" ? "Por mês" : "Por dia"} · ${selecionada ? `registros de ${nomeSelecionada}` : !periodoGlobal && periodo === "tudo" ? "todo o período" : rotuloPeriodo}`}
+          acao={
+            <div className="flex flex-wrap items-center gap-2">
           {selecionada && (
             <button
+              type="button"
               onClick={() => setSelecionada(null)}
-              className="inline-flex items-center gap-1.5 h-9 pl-3 pr-2 rounded-xl bg-primary/10 text-primary text-xs font-bold hover:bg-primary/15 transition-colors"
+              aria-label={`Remover filtro ${nomeSelecionada}`}
+              className={cn("inline-flex items-center gap-1.5 h-9 pl-3 pr-2 rounded-full bg-brand-soft text-brand-strong text-sm font-medium", FOCO)}
             >
               {nomeSelecionada}
-              <X className="h-3.5 w-3.5" />
+              <ICONES.fechar className="h-3.5 w-3.5" />
             </button>
           )}
-          {!periodoGlobal && <div className="inline-flex p-1 rounded-xl bg-card border border-border/60 shadow-sm" role="tablist" aria-label="Período">
+          {!periodoGlobal && <div className="flex flex-wrap gap-1 p-1 rounded-full max-sm:rounded-2xl bg-muted" role="group" aria-label="Período">
             {PERIODOS.map(p => (
               <button
                 key={p.value}
-                role="tab"
-                aria-selected={periodo === p.value}
+                type="button"
+                aria-pressed={periodo === p.value}
                 onClick={() => setPeriodo(p.value)}
                 className={cn(
-                  "h-7 px-3 rounded-lg text-xs font-semibold transition-all",
-                  periodo === p.value ? "bg-primary text-white shadow-sm" : "text-muted-foreground hover:text-foreground hover:bg-accent/50",
+                  "h-8 px-3 rounded-full text-sm transition-colors duration-150", FOCO,
+                  periodo === p.value ? "bg-card text-foreground font-semibold shadow-xs" : "text-secondary-foreground font-medium hover:text-foreground",
                 )}
               >
                 {p.label}
               </button>
             ))}
           </div>}
+            </div>
+          }
+        >
+          <Evolucao serie={evolucao.serie} />
+        </Secao>
+
+        <FaixaStatus rotulo="Visão geral" itens={[
+          { titulo: "Internações", valor: numero(indicadores.total), detalhe: selecionada ? `${pct(indicadores.total, totalPeriodo)}% do período` : "registros no período", icon: ICONES.internacoes, onAbrir: rolarPara("ranking-recepcao"), rotuloAcao: "Ver registros por recepcionista" },
+          { titulo: "Crianças (0–13)", valor: numero(indicadores.criancas), detalhe: "das internações", icon: Baby, pct: pct(indicadores.criancas, indicadores.total) },
+          { titulo: "Residência", valor: numero(indicadores.residencia), detalhe: "das internações", icon: Home, pct: pct(indicadores.residencia, indicadores.total) },
+          { titulo: "Consultas hoje", valor: numero(consultasHoje.total), detalhe: `${consultasHoje.presentes} aguardando · ${consultasHoje.atendidas} atendidas`, icon: ICONES.consulta },
+        ]} />
+
+        <div id="ranking-recepcao" className="space-y-4 scroll-mt-24">
+          <BarraFerramentas
+            fim={
+              <div className="relative w-full sm:w-56">
+                <ICONES.buscar aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <input
+                  value={busca}
+                  onChange={e => setBusca(e.target.value)}
+                  placeholder="Buscar recepcionista"
+                  aria-label="Buscar recepcionista"
+                  className={cn("w-full h-10 pl-9 pr-9 rounded-full bg-muted border border-transparent text-sm", FOCO)}
+                />
+                {busca && (
+                  <button type="button" onClick={() => setBusca("")} aria-label="Limpar busca" className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-muted-foreground hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <ICONES.fechar className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            }
+          >
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-foreground">Registros por recepcionista</h2>
+              <p className="text-xs text-muted-foreground">Clique em um nome para filtrar o painel</p>
+            </div>
+          </BarraFerramentas>
+
+          <Listagem
+            rotulo="Registros por recepcionista"
+            tituloNome="Recepcionista"
+            ordenarPorNome
+            itens={rankingVisivel}
+            chave={r => r.chave}
+            nome={r => r.nome}
+            meta={r => `${ranking.indexOf(r) + 1}º no ranking`}
+            colunas={[
+              { id: "total", titulo: "Registros", alinhar: "direita", valor: r => r.total, celula: r => <span className="font-semibold text-foreground">{r.total}</span> },
+              {
+                id: "parte", titulo: "Participação", valor: r => r.total,
+                celula: r => (
+                  <div className="flex items-center gap-2">
+                    <span aria-hidden className="h-1.5 w-24 rounded-full bg-muted overflow-hidden">
+                      <span className="block h-full rounded-full bg-chart" style={{ width: `${Math.max(2, (r.total / maiorRanking) * 100)}%` }} />
+                    </span>
+                    <span className="text-xs text-muted-foreground">{pct(r.total, totalPeriodo)}%</span>
+                  </div>
+                ),
+              },
+            ]}
+            onAbrir={r => setSelecionada(selecionada === r.chave ? null : r.chave)}
+            selecionado={selecionada}
+            carregando={isLoading}
+            alturaMaxima={null}
+            vazio={{
+              titulo: ranking.length === 0 ? "Nenhuma internação neste período" : "Nenhuma recepcionista encontrada",
+              icon: ICONES.ranking,
+              filtros: busca.trim() ? [`Busca: ${busca}`] : [],
+              acao: busca ? { rotulo: "Limpar busca", onClick: () => setBusca("") } : undefined,
+            }}
+          />
+
+          {!busca.trim() && ranking.length > TOP_INICIAL && (
+            <button
+              type="button"
+              onClick={() => setVerTodas(v => !v)}
+              aria-expanded={verTodas}
+              className={cn("w-full py-2.5 rounded-lg border bg-card text-sm font-medium text-brand-strong hover:bg-muted inline-flex items-center justify-center gap-1.5 transition-colors duration-150", FOCO)}
+            >
+              {verTodas ? <>Mostrar só as {TOP_INICIAL} primeiras <ChevronUp className="h-3.5 w-3.5" /></> : <>Ver todas ({ranking.length}) <ChevronDown className="h-3.5 w-3.5" /></>}
+            </button>
+          )}
         </div>
-      </div>
+      </Bloco>
 
-      {/* Indicadores principais */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <Indicador
-          icone={Database}
-          cor="primary"
-          titulo="Internações"
-          valor={indicadores.total}
-          detalhe={selecionada ? `${pct(indicadores.total, totalPeriodo)}% do período` : !periodoGlobal && periodo === "tudo" ? "registros carregados" : periodoGlobal ? rotuloPeriodo : `nos últimos ${rotuloPeriodo}`}
-        />
-        <Indicador
-          icone={Baby}
-          cor="pink"
-          titulo="Crianças (0–13)"
-          valor={indicadores.criancas}
-          detalhe={`${pct(indicadores.criancas, indicadores.total)}% das internações`}
-          barra={pct(indicadores.criancas, indicadores.total)}
-        />
-        <Indicador
-          icone={Home}
-          cor="violet"
-          titulo="Residência"
-          valor={indicadores.residencia}
-          detalhe={`${pct(indicadores.residencia, indicadores.total)}% das internações`}
-          barra={pct(indicadores.residencia, indicadores.total)}
-        />
-        <Indicador
-          icone={CalendarCheck}
-          cor="emerald"
-          titulo="Consultas hoje"
-          valor={consultasHoje.total}
-          detalhe={`${consultasHoje.presentes} aguardando · ${consultasHoje.atendidas} atendidas`}
-        />
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Ranking por recepcionista */}
-        <section className="lg:col-span-2 rounded-2xl bg-card border border-border/60 shadow-card">
-          <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-5 border-b border-border/50">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-primary/10">
-                <Trophy className="h-4 w-4 text-primary" />
-              </div>
-              <div>
-                <h3 className="font-bold text-foreground leading-tight">Registros por recepcionista</h3>
-                <p className="text-xs text-muted-foreground">Clique em um nome para filtrar o painel</p>
-              </div>
-            </div>
-            <div className="relative sm:w-56">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <input
-                value={busca}
-                onChange={e => setBusca(e.target.value)}
-                placeholder="Buscar recepcionista"
-                className="w-full h-9 pl-9 pr-8 rounded-xl bg-accent/30 border border-border/50 text-sm outline-none focus:border-primary/50 focus:bg-card transition-colors"
-              />
-              {busca && (
-                <button onClick={() => setBusca("")} aria-label="Limpar busca" className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground">
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-          </header>
-
-          <div className="p-2">
-            {rankingVisivel.length === 0 ? (
-              <p className="py-10 text-center text-sm text-muted-foreground">
-                {ranking.length === 0 ? "Nenhuma internação neste período." : "Nenhuma recepcionista encontrada."}
-              </p>
-            ) : (
-              <ol className="divide-y divide-border/40">
-                {rankingVisivel.map(r => {
-                  const posicao = ranking.indexOf(r) + 1
-                  const ativa = selecionada === r.chave
-                  const apagada = !!selecionada && !ativa
-                  return (
-                    <li key={r.chave}>
-                      <button
-                        onClick={() => setSelecionada(ativa ? null : r.chave)}
-                        aria-pressed={ativa}
-                        className={cn(
-                          "group w-full grid grid-cols-[2rem_minmax(0,11rem)_1fr_auto] items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all",
-                          ativa ? "bg-primary/10" : "hover:bg-accent/40",
-                          apagada && "opacity-45 hover:opacity-100",
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            "h-7 w-7 rounded-lg grid place-items-center text-xs font-bold tabular-nums",
-                            posicao <= 3 ? "bg-primary text-white" : "bg-accent/60 text-muted-foreground",
-                          )}
-                        >
-                          {posicao}
-                        </span>
-                        <span className="truncate text-sm font-semibold text-foreground" title={r.nome}>{r.nome}</span>
-                        <span className="h-2 rounded-full bg-accent/60 overflow-hidden">
-                          <span
-                            className={cn("block h-full rounded-full transition-all duration-500", ativa ? "bg-primary" : "bg-primary/70 group-hover:bg-primary")}
-                            style={{ width: `${Math.max(2, (r.total / maiorRanking) * 100)}%` }}
-                          />
-                        </span>
-                        <span className="flex items-baseline gap-2 justify-end min-w-[5.5rem]">
-                          <span className="text-sm font-bold text-foreground tabular-nums">{r.total}</span>
-                          <span className="text-xs text-muted-foreground tabular-nums w-9 text-right">{pct(r.total, totalPeriodo)}%</span>
-                        </span>
-                      </button>
-                    </li>
-                  )
-                })}
-              </ol>
-            )}
-
-            {!busca.trim() && ranking.length > TOP_INICIAL && (
-              <button
-                onClick={() => setVerTodas(v => !v)}
-                className="w-full mt-1 py-2.5 rounded-xl text-xs font-semibold text-primary hover:bg-primary/5 inline-flex items-center justify-center gap-1.5 transition-colors"
-              >
-                {verTodas ? <>Mostrar só as {TOP_INICIAL} primeiras <ChevronUp className="h-3.5 w-3.5" /></> : <>Ver todas ({ranking.length}) <ChevronDown className="h-3.5 w-3.5" /></>}
+      <Bloco largura={4} className="md:col-span-12">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-1 gap-4 items-start">
+          <Secao
+            icon={ICONES.pacientes}
+            titulo="Equipe"
+            acao={onAbrirEquipe && (
+              <button type="button" onClick={onAbrirEquipe} aria-label="Gerenciar equipe" title="Gerenciar equipe" className={cn("h-9 px-3 inline-flex items-center gap-1.5 rounded-full bg-muted text-sm font-medium text-brand-strong hover:bg-brand-soft", FOCO)}>
+                Gerenciar <ArrowRight className="h-3.5 w-3.5" />
               </button>
             )}
-          </div>
-        </section>
-
-        <div className="flex flex-col gap-4">
-          {/* Cidades de origem */}
-          <section className="rounded-2xl bg-card border border-border/60 shadow-card">
-            <header className="flex items-center gap-3 p-5 border-b border-border/50">
-              <div className="p-2 rounded-xl bg-primary/10">
-                <MapPin className="h-4 w-4 text-primary" />
-              </div>
-              <div>
-                <h3 className="font-bold text-foreground leading-tight">Cidades de origem</h3>
-                <p className="text-xs text-muted-foreground">As 8 com mais internações</p>
-              </div>
-            </header>
-            <ul className="p-5 space-y-3.5">
+          >
+            <div className="space-y-2">
+              <MiniNumero icone={ICONES.recepcionista} rotulo="Usuários" valor={receptionists.length + 1} />
+              <MiniNumero icone={ICONES.recepcionista} rotulo="Recepção" valor={receptionists.length} />
+              <MiniNumero icone={ICONES.medico} rotulo="Médicos" valor={doctors.length} />
+            </div>
+          </Secao>
+          <Secao icon={MapPin} titulo="Cidades de origem" detalhe="As 8 com mais internações">
+            <ul className="space-y-3">
               {cidades.length === 0 && <li className="text-sm text-muted-foreground text-center py-4">Sem dados no período.</li>}
               {cidades.map(c => (
                 <li key={c.chave} className="space-y-1.5">
                   <div className="flex items-baseline justify-between gap-3 text-sm">
                     <span className="truncate font-medium text-foreground" title={c.nome}>{c.nome}</span>
                     <span className="tabular-nums text-muted-foreground shrink-0">
-                      <span className="font-bold text-foreground">{c.total}</span> · {pct(c.total, indicadores.total)}%
+                      <span className="font-semibold text-foreground">{c.total}</span> · {pct(c.total, indicadores.total)}%
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-accent/60 overflow-hidden">
-                    <div className="h-full rounded-full bg-primary/70 transition-all duration-500" style={{ width: `${(c.total / maiorCidade) * 100}%` }} />
+                  <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                    <div className="h-full rounded-full bg-chart" style={{ width: `${(c.total / maiorCidade) * 100}%` }} />
                   </div>
                 </li>
               ))}
             </ul>
-          </section>
-
-          {/* Equipe */}
-          <section className="rounded-2xl bg-card border border-border/60 shadow-card p-5">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-bold text-foreground">Equipe</h3>
-              {onAbrirEquipe && (
-                <button onClick={onAbrirEquipe} className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
-                  Gerenciar <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <MiniNumero icone={Users} rotulo="Usuários" valor={receptionists.length + 1} />
-              <MiniNumero icone={UserCog} rotulo="Recepção" valor={receptionists.length} />
-              <MiniNumero icone={Stethoscope} rotulo="Médicos" valor={doctors.length} />
-            </div>
-          </section>
+          </Secao>
         </div>
-      </div>
-    </div>
+      </Bloco>
+    </Grade>
   )
 }
 
-const CORES = {
-  primary: { fundo: "bg-primary/10", texto: "text-primary", barra: "bg-primary" },
-  pink: { fundo: "bg-pink-500/10", texto: "text-pink-500", barra: "bg-pink-500" },
-  violet: { fundo: "bg-violet-500/10", texto: "text-violet-500", barra: "bg-violet-500" },
-  emerald: { fundo: "bg-emerald-500/10", texto: "text-emerald-600", barra: "bg-emerald-500" },
-} as const
-
-function Indicador({
-  icone: Icone, cor, titulo, valor, detalhe, barra,
-}: {
-  icone: React.ElementType
-  cor: keyof typeof CORES
-  titulo: string
-  valor: number
-  detalhe: string
-  barra?: number
-}) {
-  const c = CORES[cor]
-  return (
-    <div className="group p-5 rounded-2xl bg-card border border-border/60 shadow-card hover:shadow-card-hover hover:-translate-y-0.5 transition-all duration-300">
-      <div className="flex items-start justify-between gap-3">
-        <p className="text-sm font-medium text-muted-foreground">{titulo}</p>
-        <div className={cn("p-2 rounded-xl transition-transform group-hover:scale-110", c.fundo)}>
-          <Icone className={cn("h-4 w-4", c.texto)} />
-        </div>
-      </div>
-      <p className="text-3xl font-bold text-foreground tabular-nums mt-2">{valor.toLocaleString("pt-BR")}</p>
-      {barra !== undefined && (
-        <div className="h-1.5 rounded-full bg-accent/60 overflow-hidden mt-3">
-          <div className={cn("h-full rounded-full transition-all duration-500", c.barra)} style={{ width: `${barra}%` }} />
-        </div>
-      )}
-      <p className="text-xs text-muted-foreground mt-2">{detalhe}</p>
-    </div>
-  )
-}
+// Zero segue como número para o cartão aparecer atenuado
+const numero = (v: number) => (v === 0 ? 0 : v.toLocaleString("pt-BR"))
 
 function MiniNumero({ icone: Icone, rotulo, valor }: { icone: React.ElementType; rotulo: string; valor: number }) {
   return (
-    <div className="rounded-xl bg-accent/30 p-3 text-center">
-      <Icone className="h-4 w-4 text-muted-foreground mx-auto" />
-      <p className="text-xl font-bold text-foreground tabular-nums mt-1">{valor}</p>
-      <p className="text-[11px] text-muted-foreground">{rotulo}</p>
+    <div className="flex items-center gap-3 rounded-xl bg-muted p-3 min-w-0">
+      <Icone aria-hidden className="h-5 w-5 shrink-0 text-muted-foreground" />
+      <p className="flex-1 min-w-0 text-sm font-medium text-secondary-foreground">{rotulo}</p>
+      <p className="text-xl font-semibold text-foreground tabular-nums">{valor}</p>
     </div>
   )
 }

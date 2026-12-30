@@ -15,7 +15,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Plus, Check, ChevronsUpDown, AlertCircle, Home, CheckCircle, Calendar, Clock, User, ClipboardList, Stethoscope, Search } from "lucide-react"
+import { Plus, Check, ChevronsUpDown, AlertCircle, Home, CheckCircle, Calendar, Clock, User, ClipboardList, Stethoscope, Search, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { estados } from "@/lib/brazil-cities"
 import { calculateAge } from "@/lib/utils"
@@ -23,6 +23,8 @@ import { fetchMunicipiosByEstado } from "@/lib/ibge"
 import { createBrowserClient } from "@supabase/ssr"
 import { format } from "date-fns"
 import { toast } from "sonner"
+import { Secao } from "@/components/central-dashboards/ui"
+import { Etapas, Selo, ICONES } from "@/components/pagina"
 import { PatientSearchInput } from "@/components/patient-search-input"
 import type { MasterPatient } from "@/lib/patient-search"
 
@@ -140,7 +142,7 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
       estado: p.estado || "MA",
       cidadeOrigem: p.municipio || "",
     }))
-    toast.success("✅ Dados importados da base de pacientes!")
+    toast.success("Dados importados da base de pacientes!")
   }
 
   const resetForm = () => {
@@ -220,6 +222,15 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
     }
   }
 
+  // Índice das seções: avança conforme os campos obrigatórios de cada uma são preenchidos
+  const completas = [
+    !!formData.paciente,
+    !!(formData.data && formData.horario && formData.cidadeOrigem && formData.leito),
+    !!((isResidencia || formData.procedencia) && formData.destino && formData.medico && formData.recepcionista && formData.procedimento),
+  ]
+  const etapaAtual = completas.includes(false) ? completas.indexOf(false) : completas.length
+  const irParaSecao = (i: number) => document.getElementById(`nova-internacao-${i}`)?.scrollIntoView({ block: "start", behavior: "smooth" })
+
   const doctorsList = doctors || []
   const receptionistsList = receptionists || []
 
@@ -232,31 +243,40 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
       }}
     >
       <DialogTrigger asChild>
-        <Button className="h-12 px-6 rounded-2xl shadow-premium gap-2 bg-primary hover:bg-primary/90 text-white font-bold transition-all duration-300 hover:scale-105 active:scale-95">
+        <Button className="h-9 px-4 rounded-lg gap-2">
           <Plus className="h-5 w-5" />
           Nova Internação
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-2xl max-h-[95vh] overflow-hidden flex flex-col p-0 rounded-[2.5rem] border-border/30 shadow-premium">
-        <div className="p-8 bg-gradient-to-br from-primary/10 via-accent/5 to-transparent border-b border-border/20">
-          <DialogHeader>
-            <DialogTitle className="text-3xl font-space font-bold tracking-tight">Cadastrar Internação</DialogTitle>
-            <p className="text-muted-foreground font-medium mt-1">Preencha os dados do paciente para iniciar o protocolo</p>
+      <DialogContent className="sm:max-w-5xl max-h-[95dvh] overflow-hidden flex flex-col gap-0 p-0 rounded-2xl">
+        <div className="p-4 sm:p-6 border-b border-border">
+          <DialogHeader className="flex-row items-center gap-3 text-left">
+            <Selo icon={ICONES.novoPaciente} />
+            <div className="min-w-0">
+              <DialogTitle className="text-xl font-semibold">Cadastrar Internação</DialogTitle>
+              <p className="text-sm text-muted-foreground">Preencha os dados do paciente para iniciar o protocolo</p>
+            </div>
           </DialogHeader>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-8 space-y-6">
+        <div className="min-h-0 flex-1 flex flex-col lg:grid lg:grid-cols-12">
+        <div className="min-h-0 flex-1 lg:col-span-8 overflow-y-auto p-4 sm:p-6 space-y-4">
+          <Etapas
+            itens={[{ rotulo: "Identificação", icon: ICONES.paciente }, { rotulo: "Internação", icon: ICONES.data }, { rotulo: "Procedência e destino", icon: ICONES.procedencia }]}
+            atual={etapaAtual}
+            onSelecionar={irParaSecao}
+          />
           {error && (
-            <Alert variant="destructive" className="rounded-2xl border-destructive/20 bg-destructive/5 animate-in shake-1">
+            <Alert variant="destructive" className="rounded-lg border-destructive/20 bg-destructive/5 animate-in shake-1">
               <AlertCircle className="h-4 w-4" />
-              <AlertDescription className="font-bold">{error}</AlertDescription>
+              <AlertDescription className="font-medium">{error}</AlertDescription>
             </Alert>
           )}
 
           {success && (
-            <Alert className="rounded-2xl border-emerald-500/20 bg-emerald-500/5 animate-in zoom-in-95">
+            <Alert className="rounded-lg border-emerald-500/20 bg-emerald-500/5 animate-in zoom-in-95">
               <CheckCircle className="h-4 w-4 text-emerald-600" />
-              <AlertDescription className="text-emerald-700 font-bold">{success}</AlertDescription>
+              <AlertDescription className="text-emerald-700 font-medium">{success}</AlertDescription>
             </Alert>
           )}
 
@@ -268,91 +288,88 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
             color="amber"
           />
 
-          <form id="add-patient-form" onSubmit={handleSubmit} className="space-y-8">
-            <div className="space-y-6">
+          <form id="add-patient-form" onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-4">
+              <div id="nova-internacao-0">
+              <Secao icon={ICONES.paciente} titulo="Identificação do Paciente">
               <div className="space-y-4">
-                <div className="flex items-center gap-2 text-primary font-bold text-xs uppercase tracking-widest">
-                  <User className="h-4 w-4" />
-                  Identificação do Paciente
-                </div>
                 <div className="grid grid-cols-1 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="paciente" className="font-bold text-xs">NOME COMPLETO *</Label>
+                    <Label htmlFor="paciente" className="font-medium text-xs">Nome completo *</Label>
                     <Input
                       id="paciente"
                       value={formData.paciente}
                       onChange={(e) => handleChange("paciente", e.target.value.toUpperCase())}
                       required
                       placeholder="Ex: JOÃO DA SILVA SAURO"
-                      className="h-12 rounded-xl border-border/40 uppercase font-medium bg-background/50 focus:bg-background transition-all"
+                      className="h-10 rounded-lg font-medium bg-background focus:bg-background transition-all"
                     />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="prontuario" className="font-bold text-xs">PRONTUÁRIO (ID) *</Label>
+                    <Label htmlFor="prontuario" className="font-medium text-xs">Prontuário (ID) *</Label>
                     <div className="relative">
                       <Input
                         id="prontuario"
                         value={formData.prontuario || "GERADO AO SALVAR"}
                         readOnly
-                        className="h-12 rounded-xl border-border/40 font-mono font-bold bg-muted/30 text-muted-foreground"
+                        className="h-10 rounded-lg font-mono font-medium bg-muted/50 text-muted-foreground"
                       />
-                      <Badge className="absolute right-3 top-1/2 -translate-y-1/2 bg-primary/20 text-primary border-none text-[10px] font-bold">AUTOMÁTICO</Badge>
+                      <Badge className="absolute right-3 top-1/2 -translate-y-1/2 bg-muted text-muted-foreground border-none text-xs font-medium">Automático</Badge>
                     </div>
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="cpf" className="font-bold text-xs">CPF</Label>
+                    <Label htmlFor="cpf" className="font-medium text-xs">CPF</Label>
                     <Input
                       id="cpf"
                       value={formData.cpf}
                       onChange={(e) => handleChange("cpf", formatCPF(e.target.value))}
                       placeholder="000.000.000-00"
                       maxLength={14}
-                      className="h-12 rounded-xl border-border/40 font-medium"
+                      className="h-10 rounded-lg font-medium"
                     />
                   </div>
                 </div>
 
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="dataNascimento" className="font-bold text-xs">DATA DE NASCIMENTO</Label>
+                    <Label htmlFor="dataNascimento" className="font-medium text-xs">Data de nascimento</Label>
                     <Input
                       id="dataNascimento"
                       value={formData.dataNascimento}
                       onChange={(e) => handleChange("dataNascimento", formatDate(e.target.value))}
                       placeholder="DD/MM/AAAA"
                       maxLength={10}
-                      className="h-12 rounded-xl border-border/40"
+                      className="h-10 rounded-lg"
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="idade" className="font-bold text-xs">IDADE</Label>
+                    <Label htmlFor="idade" className="font-medium text-xs">Idade</Label>
                     <Input
                       id="idade"
                       value={formData.idade}
                       readOnly
                       placeholder="Cálculo automático"
-                      className="h-12 rounded-xl border-border/40 bg-muted/30 font-bold text-primary"
+                      className="h-10 rounded-lg bg-muted/50 font-medium text-foreground"
                     />
                   </div>
                 </div>
               </div>
+              </Secao>
+              </div>
 
-              <div className="h-px bg-border/20 w-full" />
 
+              <div id="nova-internacao-1">
+              <Secao icon={ICONES.data} titulo="Detalhes da Internação">
               <div className="space-y-4">
-                <div className="flex items-center gap-2 text-primary font-bold text-xs uppercase tracking-widest">
-                  <Calendar className="h-4 w-4" />
-                  Detalhes da Internação
-                </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="data" className="font-bold text-xs">DATA DE INTERNAÇÃO *</Label>
+                    <Label htmlFor="data" className="font-medium text-xs">Data de internação *</Label>
                     <Input
                       id="data"
                       value={formData.data}
@@ -360,32 +377,32 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
                       placeholder="DD/MM/AAAA"
                       maxLength={10}
                       required
-                      className="h-12 rounded-xl border-border/40 font-bold"
+                      className="h-10 rounded-lg font-medium"
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="horario" className="font-bold text-xs">HORÁRIO *</Label>
+                    <Label htmlFor="horario" className="font-medium text-xs">Horário *</Label>
                     <div className="relative">
                       <Input
                         id="horario"
                         value={formData.horario}
                         onChange={(e) => handleChange("horario", e.target.value)}
                         required
-                        className="h-12 rounded-xl border-border/40 font-bold"
+                        className="h-10 rounded-lg font-medium"
                       />
                       <Clock className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                     </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label className="font-bold text-xs">ESTADO *</Label>
+                    <Label className="font-medium text-xs">Estado *</Label>
                     <Select value={formData.estado} onValueChange={handleEstadoChange} required>
-                      <SelectTrigger className="h-12 rounded-xl border-border/40">
+                      <SelectTrigger className="h-10 rounded-lg">
                         <SelectValue placeholder="Selecione..." />
                       </SelectTrigger>
-                      <SelectContent className="max-h-[300px] rounded-2xl border-border/30">
+                      <SelectContent className="max-h-[300px] rounded-lg border-border">
                         {estados.map((estado) => (
                           <SelectItem key={estado.sigla} value={estado.sigla} className="rounded-lg">
                             {estado.nome} ({estado.sigla})
@@ -396,23 +413,23 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
                   </div>
 
                   <div className="space-y-2">
-                    <Label className="font-bold text-xs">MUNICÍPIO *</Label>
+                    <Label className="font-medium text-xs">Município *</Label>
                     <Popover open={openCity} onOpenChange={setOpenCity}>
                       <PopoverTrigger asChild>
                         <Button
                           variant="outline"
                           role="combobox"
                           aria-expanded={openCity}
-                          className="h-12 w-full justify-between font-medium rounded-xl border-border/40 bg-background"
+                          className="h-10 w-full justify-between font-medium rounded-lg bg-background"
                           disabled={!formData.estado}
                         >
                           {formData.cidadeOrigem || "Buscar município..."}
                           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                         </Button>
                       </PopoverTrigger>
-                      <PopoverContent className="w-[300px] p-0 rounded-2xl border-border/30 shadow-premium" align="start">
-                        <Command className="rounded-2xl">
-                          <CommandInput placeholder="Digite o nome..." className="h-12" />
+                      <PopoverContent className="w-[300px] p-0 rounded-lg border-border" align="start">
+                        <Command className="rounded-lg">
+                          <CommandInput placeholder="Digite o nome..." className="h-10" />
                           <CommandList>
                             {isLoadingMunicipios ? (
                               <div className="p-4 text-center text-sm text-muted-foreground">
@@ -454,59 +471,58 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="leito" className="font-bold text-xs">LEITO *</Label>
+                    <Label htmlFor="leito" className="font-medium text-xs">Leito *</Label>
                     <Input
                       id="leito"
                       value={formData.leito}
                       onChange={(e) => handleChange("leito", e.target.value.toUpperCase())}
                       required
                       placeholder="Ex: ALA B ENF 01 LT 01"
-                      className="h-12 rounded-xl border-border/40 font-bold"
+                      className="h-10 rounded-lg font-medium"
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="sus" className="font-bold text-xs">CARTÃO SUS</Label>
+                    <Label htmlFor="sus" className="font-medium text-xs">Cartão SUS</Label>
                     <Input
                       id="sus"
                       value={maskCNS(formData.sus)}
                       inputMode="numeric"
                       onChange={(e) => handleChange("sus", soDigitos(e.target.value).slice(0, 15))}
                       placeholder="000 0000 0000 0000"
-                      className="h-12 rounded-xl border-border/40 font-medium"
+                      className="h-10 rounded-lg font-medium"
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="telefone" className="font-bold text-xs">TELEFONE</Label>
+                    <Label htmlFor="telefone" className="font-medium text-xs">Telefone</Label>
                     <Input
                       id="telefone"
                       value={formData.telefone}
                       onChange={(e) => handleChange("telefone", formatPhone(e.target.value))}
                       placeholder="(99) 99999-9999"
                       maxLength={15}
-                      className="h-12 rounded-xl border-border/40 font-medium"
+                      className="h-10 rounded-lg font-medium"
                     />
                   </div>
                 </div>
 
               </div>
+              </Secao>
+              </div>
 
-              <div className="h-px bg-border/20 w-full" />
 
+              <div id="nova-internacao-2">
+              <Secao icon={ICONES.procedencia} titulo="Procedência e Destino">
               <div className="space-y-4">
-                <div className="flex items-center gap-2 text-primary font-bold text-xs uppercase tracking-widest">
-                  <ClipboardList className="h-4 w-4" />
-                  Procedência e Destino
-                </div>
 
-                <div className="p-6 rounded-[1.5rem] bg-accent/10 border border-border/20 space-y-4">
+                <div className="p-6 rounded-lg bg-accent/10 border border-border space-y-4">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
-                      <div className="p-2 rounded-xl bg-background shadow-sm">
-                        <Home className="h-4 w-4 text-primary" />
+                      <div className="p-2 rounded-lg bg-background">
+                        <Home className="h-4 w-4 text-foreground" />
                       </div>
                       <div>
-                        <Label htmlFor="isResidencia" className="font-bold">Vem de Residência?</Label>
-                        <p className="text-[10px] text-muted-foreground font-medium">Marque se o paciente não vem de outra unidade</p>
+                        <Label htmlFor="isResidencia" className="font-medium">Vem de Residência?</Label>
+                        <p className="text-xs text-muted-foreground font-medium">Marque se o paciente não vem de outra unidade</p>
                       </div>
                     </div>
                     <Switch
@@ -526,7 +542,7 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
 
                   {!isResidencia && (
                     <div className="space-y-2 animate-in slide-in-from-top-2 duration-300">
-                      <Label className="font-bold text-xs">UNIDADE DE PROCEDÊNCIA *</Label>
+                      <Label className="font-medium text-xs">Unidade de procedência *</Label>
                       <div className="flex gap-2">
                         <Popover open={openProcedencia} onOpenChange={setOpenProcedencia}>
                           <PopoverTrigger asChild>
@@ -534,24 +550,24 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
                               variant="outline"
                               role="combobox"
                               aria-expanded={openProcedencia}
-                              className="h-12 w-full justify-between font-medium rounded-xl border-border/40 bg-background"
+                              className="h-10 w-full justify-between font-medium rounded-lg bg-background"
                             >
                               {formData.procedencia || "Selecione a unidade..."}
                               <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                             </Button>
                           </PopoverTrigger>
-                          <PopoverContent className="w-[400px] p-0 rounded-2xl border-border/30 shadow-premium" align="start">
-                            <Command className="rounded-2xl">
-                              <CommandInput placeholder="Buscar unidade..." className="h-12" />
+                          <PopoverContent className="w-[400px] p-0 rounded-lg border-border" align="start">
+                            <Command className="rounded-lg">
+                              <CommandInput placeholder="Buscar unidade..." className="h-10" />
                               <CommandList>
                                 <CommandEmpty>
                                   <div className="p-6 text-center">
                                     <p className="text-sm text-muted-foreground mb-4">Unidade não encontrada.</p>
                                     <Button
-                                      variant="default"
+                                      variant="outline"
                                       size="sm"
                                       onClick={() => setShowAddProcedencia(true)}
-                                      className="gap-2 rounded-xl shadow-indicator"
+                                      className="gap-2 rounded-lg"
                                     >
                                       <Plus className="h-4 w-4" />
                                       Cadastrar Nova Unidade
@@ -579,12 +595,12 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
                                     </CommandItem>
                                   ))}
                                 </CommandGroup>
-                                <div className="p-2 border-t bg-muted/20">
+                                <div className="p-2 border-t bg-muted/50">
                                   <Button
                                     variant="ghost"
                                     size="sm"
                                     onClick={() => setShowAddProcedencia(true)}
-                                    className="w-full gap-2 text-primary font-bold hover:bg-primary/5 rounded-lg"
+                                    className="w-full gap-2 font-medium rounded-lg"
                                   >
                                     <Plus className="h-4 w-4" />
                                     Cadastrar Nova Unidade
@@ -595,21 +611,22 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
 
                             {showAddProcedencia && (
                               <div className="p-4 border-t space-y-3 bg-background">
-                                <Label htmlFor="newProcedencia" className="text-xs font-bold">NOME DA UNIDADE</Label>
+                                <Label htmlFor="newProcedencia" className="text-xs font-medium">Nome da unidade</Label>
                                 <div className="flex gap-2">
                                   <Input
                                     id="newProcedencia"
                                     value={newProcedenciaName}
                                     onChange={(e) => setNewProcedenciaName(e.target.value.toUpperCase())}
                                     placeholder="Ex: HOSPITAL GERAL"
-                                    className="h-10 rounded-xl"
+                                    className="h-10 rounded-lg"
                                     autoFocus
                                   />
                                   <Button
                                     type="button"
                                     onClick={handleAddProcedencia}
                                     disabled={!newProcedenciaName.trim()}
-                                    className="rounded-xl shadow-indicator"
+                                    aria-label="Salvar unidade"
+                                    className="rounded-lg"
                                   >
                                     <Check className="h-4 w-4" />
                                   </Button>
@@ -620,9 +637,10 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
                                       setShowAddProcedencia(false)
                                       setNewProcedenciaName("")
                                     }}
-                                    className="rounded-xl"
+                                    aria-label="Cancelar"
+                                    className="rounded-lg"
                                   >
-                                    X
+                                    <X className="h-4 w-4" />
                                   </Button>
                                 </div>
                               </div>
@@ -634,14 +652,14 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="destino" className="font-bold text-xs">DESTINO *</Label>
+                    <Label htmlFor="destino" className="font-medium text-xs">Destino *</Label>
                     <Select value={formData.destino} onValueChange={(v) => handleChange("destino", v)} required>
-                      <SelectTrigger className="h-12 rounded-xl border-border/40 font-bold">
+                      <SelectTrigger className="h-10 rounded-lg font-medium">
                         <SelectValue />
                       </SelectTrigger>
-                      <SelectContent className="rounded-2xl border-border/30">
+                      <SelectContent className="rounded-lg border-border">
                         {DESTINOS.map((destino) => (
                           <SelectItem key={destino} value={destino} className="rounded-lg">
                             {destino}
@@ -652,14 +670,14 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
                   </div>
 
                   <div className="space-y-2">
-                    <Label className="font-bold text-xs">MÉDICO RESPONSÁVEL *</Label>
+                    <Label className="font-medium text-xs">Médico responsável *</Label>
                     <Popover open={openDoctor} onOpenChange={setOpenDoctor}>
                       <PopoverTrigger asChild>
                         <Button
                           variant="outline"
                           role="combobox"
                           aria-expanded={openDoctor}
-                          className="h-12 w-full justify-between font-bold rounded-xl border-border/40 bg-background text-primary"
+                          className="h-10 w-full justify-between font-medium rounded-lg bg-background text-foreground"
                         >
                           <div className="flex items-center gap-2">
                             <Stethoscope className="h-4 w-4" />
@@ -668,9 +686,9 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
                           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                         </Button>
                       </PopoverTrigger>
-                      <PopoverContent className="w-[300px] p-0 rounded-2xl border-border/30 shadow-premium" align="start">
-                        <Command className="rounded-2xl">
-                          <CommandInput placeholder="Buscar médico..." className="h-12" />
+                      <PopoverContent className="w-[300px] p-0 rounded-lg border-border" align="start">
+                        <Command className="rounded-lg">
+                          <CommandInput placeholder="Buscar médico..." className="h-10" />
                           <CommandList>
                             <CommandEmpty>Nenhum médico cadastrado.</CommandEmpty>
                             <CommandGroup className="p-2">
@@ -688,8 +706,8 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
                                     className={cn("mr-2 h-4 w-4", formData.medico === doc.name ? "opacity-100" : "opacity-0")}
                                   />
                                   <div className="flex flex-col">
-                                    <span className="font-bold">{doc.name}</span>
-                                    {doc.specialty && <span className="text-[10px] text-muted-foreground uppercase">{doc.specialty}</span>}
+                                    <span className="font-medium">{doc.name}</span>
+                                    {doc.specialty && <span className="text-xs text-muted-foreground">{doc.specialty}</span>}
                                   </div>
                                 </CommandItem>
                               ))}
@@ -701,14 +719,14 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="recepcionista" className="font-bold text-xs">RECEPCIONISTA *</Label>
+                    <Label htmlFor="recepcionista" className="font-medium text-xs">Recepcionista *</Label>
                     <Select value={formData.recepcionista} onValueChange={(v) => handleChange("recepcionista", v)} required>
-                      <SelectTrigger className="h-12 rounded-xl border-border/40 font-medium">
+                      <SelectTrigger className="h-10 rounded-lg font-medium">
                         <SelectValue placeholder="Selecione..." />
                       </SelectTrigger>
-                      <SelectContent className="rounded-2xl border-border/30">
+                      <SelectContent className="rounded-lg border-border">
                         {receptionistsList.filter((r) => r.name).map((r) => (
                           <SelectItem key={r.id} value={r.name} className="rounded-lg">
                             {r.name}
@@ -719,47 +737,65 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="procedimento" className="font-bold text-xs">PROCEDIMENTO *</Label>
+                    <Label htmlFor="procedimento" className="font-medium text-xs">Procedimento *</Label>
                     <Input
                       id="procedimento"
                       value={formData.procedimento}
                       onChange={(e) => handleChange("procedimento", e.target.value.toUpperCase())}
                       required
                       placeholder="Ex: CIRURGIA DE FÊMUR"
-                      className="h-12 rounded-xl border-border/40 uppercase font-bold text-primary"
+                      className="h-10 rounded-lg font-medium text-foreground"
                     />
                   </div>
                 </div>
+              </div>
+              </Secao>
               </div>
             </div>
           </form>
         </div>
 
-        <div className="p-8 bg-accent/5 border-t border-border/20 flex flex-col sm:flex-row gap-3">
+        <aside aria-label="Resumo do cadastro" className="shrink-0 lg:col-span-4 lg:min-h-0 flex flex-col gap-3 p-4 border-t lg:border-t-0 lg:border-l bg-muted/40">
+          <div className="hidden lg:block min-h-0 flex-1 overflow-y-auto space-y-3">
+            <h3 className="text-base font-semibold text-foreground">Resumo</h3>
+            <dl className="space-y-2 text-sm">
+                  <div><dt className="text-xs text-muted-foreground">Paciente</dt><dd className="font-medium text-foreground break-words">{formData.paciente || "-"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Entrada</dt><dd className="font-medium text-foreground break-words">{`${formData.data} ${formData.horario}`.trim() || "-"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Município</dt><dd className="font-medium text-foreground break-words">{formData.cidadeOrigem || "-"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Leito</dt><dd className="font-medium text-foreground break-words">{formData.leito || "-"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Procedência</dt><dd className="font-medium text-foreground break-words">{(isResidencia ? "RESIDÊNCIA" : formData.procedencia) || "-"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Destino</dt><dd className="font-medium text-foreground break-words">{formData.destino || "-"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Médico</dt><dd className="font-medium text-foreground break-words">{formData.medico || "-"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Procedimento</dt><dd className="font-medium text-foreground break-words">{formData.procedimento || "-"}</dd></div>
+                </dl>
+          </div>
+        <div className="flex flex-col-reverse sm:flex-row lg:flex-col-reverse gap-2">
           <Button
             type="button"
             variant="outline"
             onClick={() => setIsOpen(false)}
             disabled={isSubmitting}
-            className="h-12 rounded-2xl flex-1 font-bold border-border/40 hover:bg-background"
+            className="h-10 rounded-lg font-medium border-border hover:bg-background sm:flex-1 lg:flex-none"
           >
             Cancelar
           </Button>
           <Button
             form="add-patient-form"
             type="submit"
-            className="h-12 rounded-2xl flex-[2] bg-primary text-white font-bold shadow-premium transition-all duration-300 hover:scale-102"
+            className="h-10 rounded-lg bg-primary text-white font-medium sm:flex-[2] lg:flex-none"
             disabled={isSubmitting}
           >
             {isSubmitting ? (
               <div className="flex items-center gap-2">
-                <div className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                <div className="h-4 w-4 border-2 border-border border-t-border rounded-full animate-spin" />
                 Salvando Internação...
               </div>
             ) : (
               "Confirmar e Salvar Protocolo"
             )}
           </Button>
+        </div>
+        </aside>
         </div>
       </DialogContent >
     </Dialog >
