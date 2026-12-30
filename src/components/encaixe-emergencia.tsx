@@ -153,7 +153,7 @@ export function EncaixeEmergencia({ aberto, fechar, onEncaixado, modulo = "Consu
                                     onChange={e => {
                                         const v = e.target.value.toUpperCase()
                                         setBusca(v); setVinculado(false); setMostrarResultados(true)
-                                        setForm(f => ({ ...f, patient_name: v }))
+                                        setForm(f => ({ ...f, patient_name: v, ...(vinculado ? { cpf: "", sus_card: "", phone: "" } : {}) }))
                                     }}
                                     onFocus={() => setMostrarResultados(true)}
                                     onBlur={() => setTimeout(() => setMostrarResultados(false), 150)}

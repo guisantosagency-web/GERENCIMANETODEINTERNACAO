@@ -2,17 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { doModulo, slotDoModulo, type ModuloConsulta } from "@/lib/modulo-consulta"
+import { acharVaga, doModulo, slotDoModulo, type ModuloConsulta } from "@/lib/modulo-consulta"
 import { useAuth } from "@/lib/auth-context"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { CalendarDays, Check, ChevronsUpDown, Pencil, Plus, Save, Trash2, Users, X } from "lucide-react"
+import { Check, Pencil, Save, Trash2, X } from "lucide-react"
 import { addDays, format, parseISO, startOfToday, isToday, isTomorrow } from "date-fns"
 import { ptBR } from "date-fns/locale"
 import { Calendar } from "@/components/ui/calendar"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { avisar, confirmar } from "@/lib/feedback"
 import { cn } from "@/lib/utils"
 import { Bloco, Grade, ICONES } from "@/components/pagina"
@@ -45,7 +42,7 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
     const [datas, setDatas] = useState<Date[]>([startOfToday()])
     const [maxSlots, setMaxSlots] = useState<string>("10")
     const [isSaving, setIsSaving] = useState(false)
-    const [medicosAberto, setMedicosAberto] = useState(false)
+    const [filtro, setFiltro] = useState("")
     const [sucesso, setSucesso] = useState<{ qtd: number; medicos: string[]; dias: Date[]; total: number; editou: boolean } | null>(null)
     const [editando, setEditando] = useState<string | null>(null) // "medico|data" da vaga em edição
     const formRef = useRef<HTMLDivElement>(null)
@@ -83,14 +80,15 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
         }
         const combos = medicosSel.flatMap(m => datasOrdenadas.map(d => ({ m, dia: format(d, "yyyy-MM-dd") })))
         const abaixo = combos.filter(c => qtd < ocupadas(c.m, c.dia)).length
-        if (abaixo > 0) {
-            const ok = await confirmar({
-                titulo: "Menos vagas que agendamentos",
-                mensagem: `Em ${abaixo} ${abaixo === 1 ? "dia" : "dias"} já há mais ${modulo === "Retorno" ? "retornos" : "consultas"} agendados do que ${qtd} vagas. Ninguém mais poderá agendar nesses dias, mas os já agendados continuam valendo.`,
-                confirmarTexto: "Salvar mesmo assim",
-            })
-            if (!ok) return
-        }
+        // Mostra o que vai ser substituído antes de gravar
+        const mudam = combos.flatMap(c => {
+            const atual = acharVaga(doctorSlots, c.m, c.dia, modulo)
+            return atual && atual.max_slots !== qtd ? [`${nomeMedico(c.m)} ${format(dataLocal(c.dia), "dd/MM")} de ${atual.max_slots} para ${qtd}`] : []
+        })
+        const avisos: string[] = []
+        if (mudam.length) avisos.push(`${mudam.length} ${mudam.length === 1 ? "vaga já definida será substituída" : "vagas já definidas serão substituídas"}: ${mudam.slice(0, 4).join("; ")}${mudam.length > 4 ? "; e outras" : ""}.`)
+        if (abaixo) avisos.push(`Em ${abaixo} ${abaixo === 1 ? "dia" : "dias"} já há mais ${modulo === "Retorno" ? "retornos" : "consultas"} agendados do que ${qtd} vagas. Os agendados continuam valendo, mas ninguém mais poderá agendar.`)
+        if (avisos.length && !(await confirmar({ titulo: "Confira antes de salvar", mensagem: avisos.join(" "), confirmarTexto: "Salvar mesmo assim" }))) return
 
         setIsSaving(true)
         let falhas = 0
@@ -163,83 +161,39 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
     return (
         <div className="space-y-4">
             <Grade>
-                <Bloco largura={4} className="md:col-span-12">
-                {/* Definir / editar */}
-                <div ref={formRef} className={cn("rounded-3xl border transition-colors min-w-0", emEdicao ? "border-amber-300 bg-amber-50" : "border-border/60 bg-card")}>
-                    <div className={cn("px-4 py-3 flex items-center justify-between gap-2 border-b rounded-t-3xl", emEdicao ? "bg-amber-100 border-amber-200" : "bg-card")}>
-                        <h4 className={cn("text-sm font-semibold flex items-center gap-2", emEdicao ? "text-amber-800" : "text-foreground")}>
-                            {emEdicao ? <><Pencil className="h-4 w-4" /> Editando vagas</> : <><Plus className="h-4 w-4 text-muted-foreground" /> Definir vagas</>}
-                        </h4>
-                        {emEdicao && (
-                            <button onClick={sair} className="text-sm font-medium text-secondary-foreground hover:text-foreground inline-flex items-center gap-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
-                                <X className="h-3.5 w-3.5" /> Cancelar edição
-                            </button>
-                        )}
+                <div ref={formRef} className="col-span-12 grid grid-cols-1 gap-4 items-stretch md:grid-cols-2 xl:grid-cols-12">
+                    {emEdicao && (
+                        <div className="md:col-span-2 xl:col-span-12 flex items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-100 px-4 py-2 text-sm font-semibold text-amber-800">
+                            <span className="inline-flex items-center gap-2"><Pencil className="h-4 w-4" /> Editando vagas</span>
+                            <button onClick={sair} className="inline-flex items-center gap-1 rounded-md font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"><X className="h-3.5 w-3.5" /> Cancelar edição</button>
+                        </div>
+                    )}
+                    {/* 1. Médicos */}
+                    <div className={cn("rounded-3xl border p-4 space-y-3 min-w-0", emEdicao ? "border-amber-300 bg-amber-50" : "border-border/60 bg-card", "xl:col-span-4 flex flex-col")}>
+                        <Passo n={1} titulo="Médicos" detalhe={medicosSel.length > 0 ? `${medicosSel.length} selecionado${medicosSel.length === 1 ? "" : "s"}` : undefined} />
+                        <div className="flex gap-2">
+                            <Input aria-label="Filtrar médicos" placeholder="Filtrar médicos" value={filtro} onChange={e => setFiltro(e.target.value)} className="h-10 bg-card" />
+                            <Button type="button" variant="outline" className="h-10 rounded-full shrink-0" onClick={() => { setEditando(null); setMedicosSel(medicosSel.length === doctors.length ? [] : doctors.map(d => String(d.id))) }}>
+                                {medicosSel.length === doctors.length && doctors.length > 0 ? "Desmarcar todos" : "Selecionar todos"}
+                            </Button>
+                        </div>
+                        <div className="grid content-start gap-2 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2 max-h-80 overflow-y-auto p-0.5">
+                            {doctors.filter(d => d.name.toLowerCase().includes(filtro.trim().toLowerCase())).map(doc => {
+                                const on = medicosSel.includes(String(doc.id))
+                                return (
+                                    <button key={doc.id} type="button" aria-pressed={on} title={doc.name} onClick={() => alternarMedico(String(doc.id))}
+                                        className={cn("flex min-w-0 items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring", on ? "border-primary bg-brand-soft text-brand-strong" : "bg-card hover:border-primary")}>
+                                        <Caixa on={on} />
+                                        <span className="truncate">{doc.name}</span>
+                                    </button>
+                                )
+                            })}
+                            {doctors.length === 0 && <p className="text-sm text-muted-foreground">Nenhum médico cadastrado.</p>}
+                        </div>
                     </div>
 
-                    <div className="p-4 space-y-5">
-                        {/* 1. Médicos */}
-                        <div className="space-y-3">
-                            <Passo n={1} titulo="Médicos" detalhe={medicosSel.length > 0 ? `${medicosSel.length} selecionado${medicosSel.length === 1 ? "" : "s"}` : undefined} />
-                            <Popover open={medicosAberto} onOpenChange={setMedicosAberto}>
-                                <PopoverTrigger asChild>
-                                    <Button variant="outline" role="combobox" aria-expanded={medicosAberto} className="w-full h-10 rounded-lg justify-between font-medium bg-card border-input">
-                                        <span className="flex items-center gap-2 text-secondary-foreground truncate"><Users className="h-4 w-4" />{medicosSel.length === 0 ? "Selecionar médicos" : "Adicionar ou remover médicos"}</span>
-                                        <ChevronsUpDown className="h-4 w-4 opacity-50" />
-                                    </Button>
-                                </PopoverTrigger>
-                                <PopoverContent align="start" className="p-0 rounded-lg shadow-md z-[300] w-[var(--radix-popover-trigger-width)] min-w-[18rem]">
-                                    <Command className="rounded-lg">
-                                        <CommandInput placeholder="Buscar médico..." className="h-11" />
-                                        <CommandList className="max-h-64">
-                                            <CommandEmpty>Nenhum médico encontrado.</CommandEmpty>
-                                            <CommandGroup>
-                                                <CommandItem
-                                                    value="__todos__ selecionar todos"
-                                                    onSelect={() => { setEditando(null); setMedicosSel(medicosSel.length === doctors.length ? [] : doctors.map(d => String(d.id))) }}
-                                                    className="font-semibold"
-                                                >
-                                                    <Caixa on={medicosSel.length === doctors.length && doctors.length > 0} />
-                                                    {medicosSel.length === doctors.length ? "Desmarcar todos" : "Selecionar todos"}
-                                                </CommandItem>
-                                                {doctors.map(doc => {
-                                                    const on = medicosSel.includes(String(doc.id))
-                                                    return (
-                                                        <CommandItem key={doc.id} value={doc.name} onSelect={() => alternarMedico(String(doc.id))} className="gap-2.5">
-                                                            <Caixa on={on} />
-                                                            <span className="text-sm font-medium truncate">{doc.name}</span>
-                                                        </CommandItem>
-                                                    )
-                                                })}
-                                            </CommandGroup>
-                                        </CommandList>
-                                    </Command>
-                                </PopoverContent>
-                            </Popover>
-
-                            {medicosSel.length > 0 && (
-                                <ul className="rounded-lg border divide-y overflow-hidden">
-                                    {medicosSel.map(id => {
-                                        const nome = nomeMedico(id)
-                                        return (
-                                            <li key={id} className="flex items-center gap-3 pl-3 pr-2 py-2 animate-in fade-in slide-in-from-top-1 duration-150">
-                                                <span className="h-8 w-8 shrink-0 rounded-md bg-muted text-secondary-foreground grid place-items-center text-xs font-semibold">{iniciais(nome)}</span>
-                                                <span className="flex-1 min-w-0 truncate text-sm font-semibold text-foreground">{nome}</span>
-                                                <button onClick={() => alternarMedico(id)} aria-label={`Remover ${nome}`} className="h-8 w-8 shrink-0 rounded-md text-muted-foreground hover:text-destructive hover:bg-red-50 grid place-items-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
-                                                    <X className="h-4 w-4" />
-                                                </button>
-                                            </li>
-                                        )
-                                    })}
-                                    <li className="px-3 py-1.5 text-right bg-muted">
-                                        <button onClick={() => setMedicosSel([])} className="text-xs font-medium text-secondary-foreground hover:text-destructive rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">Remover todos</button>
-                                    </li>
-                                </ul>
-                            )}
-                        </div>
-
-                        {/* 2. Dias */}
-                        <div className="space-y-3">
+                    {/* 2. Dias */}
+                    <div className={cn("rounded-3xl border p-4 space-y-3 min-w-0", emEdicao ? "border-amber-300 bg-amber-50" : "border-border/60 bg-card", "xl:col-span-4")}>
                             <Passo n={2} titulo="Dias" detalhe={datas.length > 0 ? `${datas.length} selecionado${datas.length === 1 ? "" : "s"}` : undefined} />
                             <div className="flex justify-center rounded-xl border bg-card">
                                 <Calendar
@@ -278,8 +232,10 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                                     ))}
                                 </div>
                             )}
-                        </div>
+                    </div>
 
+                    {/* 3. Vagas e confirmação */}
+                    <div className={cn("rounded-3xl border p-4 space-y-3 min-w-0", emEdicao ? "border-amber-300 bg-amber-50" : "border-border/60 bg-card", "md:col-span-2 xl:col-span-4 flex flex-col")}>
                         {/* 3. Vagas */}
                         <div className="space-y-3">
                             <Passo n={3} titulo="Vagas por médico, em cada dia" />
@@ -338,10 +294,8 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                     </div>
                 </div>
 
-                </Bloco>
-
                 {/* Vagas definidas */}
-                <Bloco largura={8}>
+                <Bloco largura={12}>
                     <section className="min-w-0 space-y-4 rounded-3xl border border-border/60 bg-card p-4 sm:p-5">
                         <div>
                             <h4 className="text-base font-semibold text-foreground">Vagas definidas a partir de hoje</h4>

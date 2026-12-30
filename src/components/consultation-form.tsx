@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useMemo, useEffect } from "react"
+import { useState, useMemo, useEffect, useRef } from "react"
 import { maskCPF, maskCNS, maskTel, soDigitos } from "@/lib/mascaras"
 import { createPortal } from "react-dom"
 import { acharVaga, doModulo, type ModuloConsulta } from "@/lib/modulo-consulta"
@@ -20,7 +20,8 @@ import { Badge } from "@/components/ui/badge"
 import { searchMasterPatients, upsertMasterPatient } from "@/lib/patient-search"
 import type { MasterPatient } from "@/lib/patient-search"
 
-import { avisar } from "@/lib/feedback"
+import { avisar, confirmar } from "@/lib/feedback"
+import { mesmoPaciente } from "@/lib/regras-exames"
 import { BotaoOcupado } from "@/components/listagem"
 export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsulta }) {
     const retorno = modulo === "Retorno"
@@ -83,7 +84,10 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
         return () => { vivo = false; clearTimeout(timeoutId) }
     }, [nameSearch])
 
+    const cadastroEscolhido = useRef(false)
+
     const handleSelectPatient = (p: any) => {
+        cadastroEscolhido.current = true
         setFormData({
             ...formData,
             patient_id: p.id,
@@ -106,6 +110,7 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
             phone: "",
         })
         setNameSearch("")
+        cadastroEscolhido.current = false
     }
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -116,6 +121,12 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
             avisar("Preencha os campos obrigatórios!")
             return
         }
+
+        const dia = format(formData.date, "yyyy-MM-dd")
+        const esse = { patient_name: formData.patient_name, cpf: formData.cpf, sus: formData.sus_card }
+        const repetido = consultations.some(c => c.date === dia && String(c.doctor_id) === String(formData.doctor_id) && doModulo(c, modulo)
+            && mesmoPaciente({ patient_name: c.patient_name, cpf: c.cpf, sus: c.sus_card }, esse))
+        if (repetido && !(await confirmar(`${formData.patient_name} já está marcado(a) com este médico em ${format(formData.date, "dd/MM")}. Marcar de novo? Vai ocupar outra vaga.`))) return
 
         setIsSaving(true)
         try {
@@ -216,7 +227,10 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
                                     onChange={(e) => {
                                         const val = e.target.value.toUpperCase()
                                         setNameSearch(val)
-                                        setFormData({ ...formData, patient_name: val, patient_id: undefined })
+                                        // Nome redigitado: os documentos do cadastro anterior não valem mais
+                                        const limpar = cadastroEscolhido.current
+                                        cadastroEscolhido.current = false
+                                        setFormData({ ...formData, patient_name: val, patient_id: undefined, ...(limpar ? { cpf: "", sus_card: "", phone: "" } : {}) })
                                         setShowPatientResults(true)
                                     }}
                                     onFocus={() => setShowPatientResults(true)}

@@ -62,7 +62,7 @@ export function CalendarioVagas({ valor, onChange, vagas }: { valor: Date; onCha
             <button key={d.toISOString()} type="button" onClick={() => escolher(d)} aria-pressed={sel}
               aria-label={`${format(d, "d 'de' MMMM", { locale: ptBR })}${texto ? `, ${texto}` : ""}`}
               className={cn(
-                "h-14 min-w-0 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-colors", FOCO,
+                "h-14 [@media(max-height:760px)]:h-11 min-w-0 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-colors", FOCO,
                 sel ? "bg-primary border-primary text-primary-foreground shadow-md shadow-primary/30"
                   : livre ? "bg-brand-soft border-transparent hover:border-primary"
                   : "bg-card border-border hover:border-primary",

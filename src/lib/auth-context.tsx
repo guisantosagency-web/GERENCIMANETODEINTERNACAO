@@ -1023,11 +1023,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Encontrar o slot do médico para o dia. Encaixes não ocupam vaga nem são barrados pelo limite.
         // Consulta e Retorno têm vagas separadas
         const modulo = (encaixe?.tipo_consulta ?? c.tipo_consulta) === "Retorno" ? "Retorno" : "Consulta"
-        const slot = doctorSlots.find(s => String(s.doctor_id) === String(c.doctor_id) && s.date === c.date && (s.tipo || "Consulta") === modulo)
-        const scheduledCount = consultations.filter(con => String(con.doctor_id) === String(c.doctor_id) && con.date === c.date && !con.encaixe && ((con.tipo_consulta === "Retorno") === (modulo === "Retorno"))).length
-
-        if (!encaixe && slot && scheduledCount >= slot.max_slots) {
-          return { success: false, message: `As vagas para este médico/dia já estão lotadas! (${scheduledCount}/${slot.max_slots})` }
+        // Confere no banco na hora de gravar: outro computador pode ter ocupado a última vaga
+        if (!encaixe) {
+          const [vagas, marcadas] = await Promise.all([
+            supabase.from("doctor_slots").select("*").eq("doctor_id", c.doctor_id).eq("date", c.date),
+            supabase.from("consultations").select("*").eq("doctor_id", c.doctor_id).eq("date", c.date),
+          ])
+          if (vagas.error || marcadas.error) throw vagas.error || marcadas.error
+          const max = (vagas.data || []).find((s: any) => (s.tipo || "Consulta") === modulo)?.max_slots ?? 0
+          const ocupadas = (marcadas.data || []).filter((x: any) => !x.encaixe && (x.tipo_consulta === "Retorno") === (modulo === "Retorno")).length
+          if (ocupadas >= max) {
+            return { success: false, message: max === 0 ? "Não há vagas definidas para este médico neste dia." : `As vagas para este médico/dia já estão lotadas! (${ocupadas}/${max})` }
+          }
         }
 
         // Tentar vincular ou criar paciente na tabela mestre
@@ -1140,7 +1147,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [supabase, doctorSlots, consultations, patients]
+    [supabase, patients]
   )
 
   const updateConsultation = useCallback(
