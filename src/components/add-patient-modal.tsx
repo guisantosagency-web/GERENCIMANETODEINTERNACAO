@@ -2,7 +2,9 @@
 
 import type React from "react"
 import { maskCNS, soDigitos } from "@/lib/mascaras"
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
+import { confirmar } from "@/lib/feedback"
+import { mesmoPaciente } from "@/lib/regras-exames"
 import type { Patient } from "@/lib/data"
 import { useAuth } from "@/lib/auth-context"
 import { Button } from "@/components/ui/button"
@@ -33,6 +35,14 @@ interface AddPatientModalProps {
   nextOrdem: number
 }
 
+/** DD/MM/AAAA que existe no calendário (31/02 não passa). */
+const dataValida = (v: string) => {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v)
+  if (!m) return false
+  const d = new Date(+m[3], +m[2] - 1, +m[1])
+  return d.getDate() === +m[1] && d.getMonth() === +m[2] - 1 && +m[3] > 1900
+}
+
 const DESTINOS = ["UTI", "ENFERMARIA", "CENTRO CIRÚRGICO", "OBSERVAÇÃO", "ALTA"]
 
 export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
@@ -47,7 +57,7 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isResidencia, setIsResidencia] = useState(false)
 
-  const { doctors, receptionists, checkProntuarioExists, generateNextProntuario, procedencias, addProcedencia } = useAuth()
+  const { patients, doctors, receptionists, checkProntuarioExists, generateNextProntuario, procedencias, addProcedencia } = useAuth()
   const [municipiosIBGE, setMunicipiosIBGE] = useState<string[]>([])
   const [isLoadingMunicipios, setIsLoadingMunicipios] = useState(false)
   
@@ -126,7 +136,10 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
     return `(${numbers.slice(0, 2)}) ${numbers.slice(2, 7)}-${numbers.slice(7, 11)}`
   }
 
+  const cadastroImportado = useRef(false)
+
   const selectMasterPatient = (p: MasterPatient) => {
+    cadastroImportado.current = true
     setFormData(prev => ({
       ...prev,
       paciente: p.full_name.toUpperCase(),
@@ -165,6 +178,7 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
       recepcionista: "",
       telefone: "",
     })
+    cadastroImportado.current = false
     setIsResidencia(false)
     setError(null)
     setSuccess(null)
@@ -177,6 +191,18 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
     setIsSubmitting(true)
 
     try {
+      if (!dataValida(formData.data) || (formData.dataNascimento && !dataValida(formData.dataNascimento))) {
+        setError("Confira as datas: use DD/MM/AAAA.")
+        setIsSubmitting(false)
+        return
+      }
+      const jaTem = patients.some(p => p.data === formData.data && mesmoPaciente(
+        { patient_name: p.paciente, cpf: p.cpf, sus: p.sus }, { patient_name: formData.paciente, cpf: formData.cpf, sus: formData.sus }))
+      if (jaTem && !(await confirmar(`${formData.paciente} já tem uma internação registrada em ${formData.data}. Registrar outra?`))) {
+        setIsSubmitting(false)
+        return
+      }
+
       // Gerar o prontuário no momento do clique para evitar duplicidade
       const nextProntuario = await generateNextProntuario()
 
@@ -248,7 +274,7 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
           Nova Internação
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-5xl max-h-[95dvh] overflow-hidden flex flex-col gap-0 p-0 rounded-2xl">
+      <DialogContent className="popup-app sm:max-w-5xl max-h-[95dvh] overflow-hidden flex flex-col gap-0 p-0 rounded-2xl">
         <div className="p-4 sm:p-6 border-b border-border">
           <DialogHeader className="flex-row items-center gap-3 text-left">
             <Selo icon={ICONES.novoPaciente} />
@@ -299,7 +325,14 @@ export function AddPatientModal({ onAdd, nextOrdem }: AddPatientModalProps) {
                     <Input
                       id="paciente"
                       value={formData.paciente}
-                      onChange={(e) => handleChange("paciente", e.target.value.toUpperCase())}
+                      onChange={(e) => {
+                        // Nome redigitado: os dados do cadastro importado não valem mais
+                        if (cadastroImportado.current) {
+                          cadastroImportado.current = false
+                          setFormData(p => ({ ...p, cpf: "", sus: "", dataNascimento: "", idade: "", telefone: "", cidadeOrigem: "" }))
+                        }
+                        handleChange("paciente", e.target.value.toUpperCase())
+                      }}
                       required
                       placeholder="Ex: JOÃO DA SILVA SAURO"
                       className="h-10 rounded-lg font-medium bg-background focus:bg-background transition-all"

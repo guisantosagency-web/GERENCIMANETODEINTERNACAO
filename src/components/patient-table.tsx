@@ -32,6 +32,9 @@ const getProntuarioNum = (pront: string) => {
   return match ? parseInt(match[1]) : 0
 }
 
+// A idade já vem como "27 ANOS" em parte dos registros
+const anos = (idade: unknown) => /^\d+$/.test(String(idade ?? "").trim()) ? `${idade} anos` : String(idade || "Idade não informada").toLowerCase()
+
 const tipoLeito = (leito: string) => {
   const l = (leito || "").toUpperCase()
   if (l.includes("UTI")) return "perigo" as const
@@ -139,7 +142,7 @@ export function PatientTable({ patients, onEdit, showActions = true, search, car
           ordenarPorNome
           meta={(p) => (
             <>
-              <span className="block">Nº {numeros.get(p.id)} · Pront. {p.prontuario} · {p.idade} anos · {p.sexo}</span>
+              <span className="block">Nº {numeros.get(p.id)} · Pront. {p.prontuario} · {anos(p.idade)} · {p.sexo}</span>
               <span className="block">CPF {p.cpf || "-"}</span>
             </>
           )}
@@ -184,10 +187,7 @@ export function PatientTable({ patients, onEdit, showActions = true, search, car
               titulo="Detalhes do paciente"
               detalhe="Dados clínicos e administrativos da internação."
               onFechar={() => setIsDetailsOpen(false)}
-              rodape={<>
-                <Button variant="outline" onClick={() => setIsDetailsOpen(false)}>Fechar</Button>
-                <Button>Imprimir Dossiê</Button>
-              </>}
+              rodape={<Button variant="outline" onClick={() => setIsDetailsOpen(false)}>Fechar</Button>}
             >
               <dl className="grid grid-cols-2 gap-4">
                 {[
@@ -195,7 +195,7 @@ export function PatientTable({ patients, onEdit, showActions = true, search, car
                   { label: "Prontuário", value: selectedPatient.prontuario, badge: true },
                   { label: "CPF", value: selectedPatient.cpf || "-" },
                   { label: "Data Nasc.", value: selectedPatient.dataNascimento },
-                  { label: "Idade", value: `${selectedPatient.idade} anos` },
+                  { label: "Idade", value: anos(selectedPatient.idade) },
                   { label: "Sexo", value: selectedPatient.sexo },
                   { label: "Cartão SUS", value: selectedPatient.sus || "-" },
                   { label: "Telefone", value: selectedPatient.telefone || "-" },

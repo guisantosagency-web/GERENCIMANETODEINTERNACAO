@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Card, CardContent } from "@/components/ui/card"
 import { Search, Save, User, FileText, Printer, CheckCircle2, ChevronRight, Hash, X, Activity, Droplet, Clock, CalendarDays, Key, Users, ArrowLeft, Trash2, Check, Pencil } from "lucide-react"
-import { differenceInYears, parseISO } from "date-fns"
+import { differenceInYears, format, parseISO } from "date-fns"
 import { useAuth } from "@/lib/auth-context"
 import { generateAdmissaoHtml } from "@/components/print-admissao-template"
 
@@ -51,7 +51,7 @@ export default function AdmissaoEnfermagemTab() {
   const [currentAdmissionId, setCurrentAdmissionId] = useState<string | null>(null)
 
   const [filterDate, setFilterDate] = useState<string>(
-    new Date().toISOString().split('T')[0]
+    format(new Date(), "yyyy-MM-dd")   // data local: toISOString vira o dia seguinte depois das 21h
   )
   const [filterStatus, setFilterStatus] = useState<"todos" | "lancado" | "nao_lancado">("nao_lancado")
 

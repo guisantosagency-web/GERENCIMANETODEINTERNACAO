@@ -413,17 +413,18 @@ export function ConsultationForm({ modulo = "Consulta" }: { modulo?: ModuloConsu
                     </Bloco>
                 </Grade>
             </form>
-            {confirmado && <AgendamentoConfirmado dados={confirmado} fechar={() => setConfirmado(null)} />}
+            {confirmado && <AgendamentoConfirmado retorno={retorno} dados={confirmado} fechar={() => setConfirmado(null)} />}
         </div>
     )
 }
 
 // Cartão de sucesso exibido depois que o agendamento é gravado
 function AgendamentoConfirmado({
-    dados, fechar,
+    dados, fechar, retorno,
 }: {
     dados: { paciente: string; medico: string; data: Date; recepcionista: string; restantes: number | null }
     fechar: () => void
+    retorno: boolean
 }) {
     useEffect(() => {
         const tecla = (e: KeyboardEvent) => { if (e.key === "Escape" || e.key === "Enter") { e.preventDefault(); fechar() } }
@@ -446,7 +447,7 @@ function AgendamentoConfirmado({
                     <span className="mx-auto grid place-items-center h-12 w-12 rounded-full bg-emerald-50 text-emerald-700">
                         <Check aria-hidden className="h-6 w-6" />
                     </span>
-                    <h2 id="agendado-titulo" className="mt-3 text-base font-semibold text-foreground">Consulta agendada!</h2>
+                    <h2 id="agendado-titulo" className="mt-3 text-base font-semibold text-foreground">{retorno ? "Retorno agendado!" : "Consulta agendada!"}</h2>
                     <p className="text-sm text-muted-foreground mt-1">O agendamento já aparece no Quadro de Controle.</p>
                 </div>
 

@@ -9,7 +9,7 @@ import { ICONES } from "@/components/pagina"
 import { Button } from "@/components/ui/button"
 import { ImageIcon, Upload, Loader2 } from "lucide-react"
 
-import { avisar } from "@/lib/feedback"
+import { avisar, confirmar } from "@/lib/feedback"
 interface LogoUploadItemProps {
   title: string
   logoKey: "logo_hto" | "logo_maranhao" | "logo_instituto" | "logo_sus"
@@ -64,6 +64,7 @@ function LogoUploadItem({ title, logoKey, currentValue, onUpload }: LogoUploadIt
   }
 
   const handleRemove = async () => {
+    if (!(await confirmar(`Remover a ${title}? Ela deixa de sair nas fichas e relatórios.`))) return
     setIsRemoving(true)
     await onUpload(logoKey, null)
     setIsRemoving(false)

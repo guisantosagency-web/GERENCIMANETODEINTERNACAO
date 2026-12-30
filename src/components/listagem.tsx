@@ -102,6 +102,8 @@ export type ListagemProps<T> = {
 
   /** Altura máxima da área rolável na tabela (mantém o cabeçalho fixo). `null` desliga. */
   alturaMaxima?: string | null
+  /** Sempre em linhas simples (sem cabeçalho de tabela nem ordenar), para listas lado a lado. */
+  lista?: boolean
   className?: string
 }
 
@@ -181,7 +183,7 @@ export function Listagem<T>({
   rotulo, itens, chave, nome, meta, tituloNome = "Paciente", ordenarPorNome, colunas = [], status, acoes, acoesExtras,
   onAbrir, selecionado, destaque, carregando, atualizando, erro, onTentarNovamente, vazio,
   ordem: ordemControlada, onOrdenar, ordemInicial, porPagina, chaveFiltro, paginacao, carregarMais,
-  alturaMaxima = "70vh", className,
+  alturaMaxima = "70vh", className, lista,
 }: ListagemProps<T>) {
   const [ordemLocal, setOrdemLocal] = useState<Ordem | null>(ordemInicial ?? null)
   const ordem = onOrdenar ? ordemControlada ?? null : ordemLocal
@@ -245,11 +247,13 @@ export function Listagem<T>({
   const temAcoes = !!(acoes || acoesExtras)
   const recolhidas = colunas.filter((c) => (c.prioridade ?? 1) > 1)
   const semItens = itens.length === 0
+  // Só nome e ações: no cartão, os botões ficam na mesma linha do nome
+  const enxuta = temAcoes && colunas.length === 0 && !status
   const esqueleto = !!carregando && semItens
   const ocupada = !esqueleto && !!(atualizando || carregando)
   const mensagemErro = typeof erro === "string" ? erro : "Verifique a conexão e tente novamente."
 
-  const caixa = cn("relative min-w-0 overflow-hidden rounded-3xl border border-border/60 bg-card @container", className)
+  const caixa = cn("relative min-w-0 overflow-hidden rounded-3xl border border-border/60 bg-card", !lista && "@container", className)
 
   if (erro && semItens && !carregando) {
     return (
@@ -304,7 +308,7 @@ export function Listagem<T>({
         </div>
       )}
 
-      {ordenaveis.length > 0 && (
+      {!lista && ordenaveis.length > 0 && (
         <div className="flex items-center gap-2 border-b bg-muted px-4 py-2 @2xl:hidden">
           <label className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium text-muted-foreground">
             <span className="shrink-0">Ordenar por</span>
@@ -363,11 +367,12 @@ export function Listagem<T>({
                       if (!e.currentTarget.contains(alvoClique) || alvoClique.closest("button, a, input, select, label") || window.getSelection()?.toString()) return
                       onAbrir(item)
                     } : undefined}
-                    className={cn("listagem-linha relative grid grid-cols-2 gap-x-4 gap-y-3 p-4 transition-colors @2xl:table-row @2xl:p-0",
+                    className={cn("listagem-linha relative grid gap-x-4 gap-y-3 transition-colors @2xl:table-row @2xl:p-0",
+                      enxuta ? "grid-cols-[minmax(0,1fr)_auto] items-center px-4 py-3" : "grid-cols-2 p-4",
                       onAbrir && "cursor-pointer",
                       marcado ? "bg-brand-soft" : "hover:bg-muted/60 focus-within:bg-muted/60")}>
-                    <td role="cell" className={cn(CELULA, "col-span-2 @2xl:min-w-56", (marcado || novo) && "@2xl:shadow-[inset_3px_0_0_var(--primary)]")}>
-                      <div className="flex items-start gap-3">
+                    <td role="cell" className={cn(CELULA, !enxuta && "col-span-2", "@2xl:min-w-56", (marcado || novo) && "@2xl:shadow-[inset_3px_0_0_var(--primary)]")}>
+                      <div className={cn("flex gap-3", meta ? "items-start" : "items-center")}>
                         <AvatarIniciais nome={titulo} />
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -416,7 +421,7 @@ export function Listagem<T>({
                     )}
 
                     {temAcoes && (
-                      <td role="cell" className={cn(CELULA, "col-span-2 @2xl:w-px")}>
+                      <td role="cell" className={cn(CELULA, !enxuta && "col-span-2", "@2xl:w-px")}>
                         <div className="flex flex-wrap items-center justify-end gap-1 @2xl:flex-nowrap">
                           {acoesExtras?.(item)}
                           {acoes?.(item).map((a) => (

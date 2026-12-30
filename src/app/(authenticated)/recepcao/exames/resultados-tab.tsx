@@ -52,6 +52,11 @@ export default function ResultadosTab() {
     return q.or(filtros.join(","))
   }, [])
 
+  // Exame marcado para depois de hoje ainda não tem resultado para entregar
+  const hoje = format(new Date(), "yyyy-MM-dd")
+  const semTeste = "cpf.is.null,cpf.not.in.(123.456.789-99,12345678999)"
+  const naoEntregue = "result_delivered.is.null,result_delivered.eq.false"
+
   // Totais dos três cartões (respeitam a busca) e a página atual (respeita busca e situação)
   useEffect(() => {
     let vivo = true
@@ -59,12 +64,12 @@ export default function ResultadosTab() {
       setIsLoading(true)
       setErroCarga(false)
       try {
-        const base = () => comBusca(supabase.from("exam_appointments").select("id", { count: "exact", head: true }).neq("status", "cancelado").or("cpf.is.null,cpf.not.in.(123.456.789-99,12345678999)"), termo)
-        const [tot, ent] = await Promise.all([base(), base().eq("result_delivered", true)])
+        const base = () => comBusca(supabase.from("exam_appointments").select("id", { count: "exact", head: true }).neq("status", "cancelado").or(semTeste), termo)
+        const [tot, ent, pen] = await Promise.all([base(), base().eq("result_delivered", true), base().or(naoEntregue).lte("exam_date", hoje)])
 
-        let lista = supabase.from("exam_appointments").select("*", { count: "exact" }).neq("status", "cancelado")
+        let lista = supabase.from("exam_appointments").select("*", { count: "exact" }).neq("status", "cancelado").or(semTeste)
         lista = comBusca(lista, termo)
-        if (filter === "pendentes") lista = lista.or("result_delivered.is.null,result_delivered.eq.false")
+        if (filter === "pendentes") lista = lista.or(naoEntregue).lte("exam_date", hoje)
         if (filter === "entregues") lista = lista.eq("result_delivered", true)
         const de = pagina * POR_PAGINA
         const { data, count, error } = await lista
@@ -77,7 +82,7 @@ export default function ResultadosTab() {
 
         const total = tot.count ?? 0
         const entregues = ent.count ?? 0
-        setContagem({ total, entregues, pendentes: Math.max(0, total - entregues) })
+        setContagem({ total, entregues, pendentes: pen.count ?? 0 })
         setTotalFiltrado(count ?? 0)
         setRows(data || [])
       } catch (err) {
@@ -90,7 +95,7 @@ export default function ResultadosTab() {
     }
     carregar()
     return () => { vivo = false }
-  }, [termo, filter, pagina, recarga, supabase, comBusca])
+  }, [termo, filter, pagina, recarga, supabase, comBusca, hoje])
 
   const handleDelivery = async (a: any, isDelivered: boolean) => {
     if (isUpdating) return
@@ -98,7 +103,7 @@ export default function ResultadosTab() {
     setIsUpdating(a.id)
     try {
       const por = user?.name || "RECEPÇÃO"
-      const { error } = await supabase
+      let gravar = supabase
         .from("exam_appointments")
         .update({
           result_delivered: isDelivered,
@@ -106,6 +111,9 @@ export default function ResultadosTab() {
           result_delivered_by: isDelivered ? por : null
         })
         .eq("id", a.id)
+      // Outra pessoa pode ter registrado a entrega enquanto a lista estava aberta
+      if (isDelivered) gravar = gravar.or(naoEntregue)
+      const { data: gravados, error } = await gravar.select("id")
 
       if (error) {
         if (error.code === "PGRST204" || error.message.includes("column")) {
@@ -113,6 +121,11 @@ export default function ResultadosTab() {
           return
         }
         throw error
+      }
+      if (!gravados?.length) {
+        avisar(isDelivered ? "Essa entrega já tinha sido registrada. A lista foi atualizada." : "Não foi possível desfazer. A lista foi atualizada.", "aviso")
+        setRecarga(n => n + 1)
+        return
       }
       avisar(isDelivered ? "Entrega registrada." : "Entrega desfeita.")
       destacar(a.id)
@@ -130,7 +143,9 @@ export default function ResultadosTab() {
     { id: "entregues", r: "Entregues", n: contagem.entregues, icone: CheckCircle2 },
     { id: "todos", r: "Todos", n: contagem.total, icone: ClipboardCheck },
   ]
-  const pctEntregue = contagem.total > 0 ? Math.round((contagem.entregues / contagem.total) * 100) : 0
+  const realizados = contagem.entregues + contagem.pendentes
+  const pctEntregue = realizados > 0 ? Math.round((contagem.entregues / realizados) * 100) : 0
+  const futuro = (a: any) => !a.result_delivered && !!a.exam_date && a.exam_date > hoje
 
   const diasDe = (a: any) => a.exam_date ? differenceInCalendarDays(new Date(), parseISO(a.exam_date)) : null
   const porDe = (a: any) => !a.result_delivered_by || a.result_delivered_by === "LOGADO" ? "Não registrado" : a.result_delivered_by
@@ -147,7 +162,7 @@ export default function ResultadosTab() {
           }))} />
         <div className={cn(CARTAO, "col-span-12 xl:col-span-3 p-5 flex flex-col justify-between gap-4")}>
           <p className="text-sm font-medium text-muted-foreground">Já entregues</p>
-          <p className="text-5xl font-semibold tabular-nums leading-none"><span className="text-primary">%</span> {pctEntregue}</p>
+          <p className="text-5xl font-semibold tabular-nums leading-none">{pctEntregue}<span className="text-primary">%</span></p>
           <div aria-hidden className="h-3 rounded-full bg-muted overflow-hidden"><div className="h-full rounded-full bg-primary" style={{ width: `${pctEntregue}%` }} /></div>
         </div>
       </Grade>
@@ -172,15 +187,16 @@ export default function ResultadosTab() {
           { id: "espera", titulo: "Espera", celula: a => {
             const dias = diasDe(a)
             if (a.result_delivered) return <span className="text-muted-foreground">Encerrada</span>
-            if (dias === null || dias <= 0) return "Novo"
+            if (futuro(a)) return <span className="text-muted-foreground">-</span>
+            if (dias === null || dias <= 0) return "Hoje"
             return <span className={cn("font-semibold", dias >= 15 ? "text-destructive" : dias >= 7 ? "text-amber-800" : "text-foreground")}>{dias} {dias === 1 ? "dia" : "dias"}</span>
           } },
           { id: "entrega", titulo: "Entregue por", prioridade: 2, celula: a => a.result_delivered
             ? <>{porDe(a)}{a.result_delivered_at && <span className="block text-xs text-muted-foreground">{format(parseISO(a.result_delivered_at), "dd/MM/yy HH:mm")}</span>}</>
             : <span className="text-muted-foreground">-</span> },
         ]}
-        status={a => a.result_delivered ? { rotulo: "Entregue", tom: "sucesso" } : { rotulo: "Aguardando", tom: "atencao" }}
-        acoesExtras={a => (
+        status={a => a.result_delivered ? { rotulo: "Entregue", tom: "sucesso" } : futuro(a) ? { rotulo: "Agendado", tom: "neutro" } : { rotulo: "Aguardando", tom: "atencao" }}
+        acoesExtras={a => futuro(a) ? null : (
           <BotaoOcupado variant="outline" size="sm" ocupado={isUpdating === a.id} textoOcupado={a.result_delivered ? "Desfazendo..." : "Confirmando..."}
             disabled={!!isUpdating} onClick={() => handleDelivery(a, !a.result_delivered)} className="h-11 rounded-lg border-input @2xl:h-9"
             aria-label={`${a.result_delivered ? "Desfazer entrega" : "Confirmar entrega"}: ${a.patient_name}`}>

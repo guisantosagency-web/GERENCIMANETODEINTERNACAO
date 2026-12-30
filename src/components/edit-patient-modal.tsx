@@ -158,7 +158,7 @@ export function EditPatientModal({ patient, isOpen, onClose, onSave }: EditPatie
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-5xl max-h-[90dvh] overflow-y-auto bg-card rounded-2xl">
+      <DialogContent className="popup-app sm:max-w-5xl max-h-[90dvh] overflow-y-auto bg-card rounded-2xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-3 text-xl font-semibold">
             <Selo icon={ICONES.editar} />

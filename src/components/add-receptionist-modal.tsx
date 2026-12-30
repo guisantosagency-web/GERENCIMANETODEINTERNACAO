@@ -53,12 +53,13 @@ export function AddReceptionistModal({ onSalvo }: { onSalvo?: (nome: string) => 
       await addReceptionist({
         name: formData.name.toUpperCase(),
         username: formData.username,
+        password: formData.password,
         allowedModules: formData.allowedModules,
         allowedSubmodules: formData.allowedSubmodules,
       } as any)
 
       // Aviso neutro: addReceptionist não informa se o banco recusou
-      avisar(`${formData.name.toUpperCase()} foi adicionada à lista.`, "info")
+      avisar(`${formData.name.toUpperCase()} foi cadastrada.`, "sucesso")
       onSalvo?.(formData.name.toUpperCase())
       setIsOpen(false)
       setFormData({
@@ -71,7 +72,7 @@ export function AddReceptionistModal({ onSalvo }: { onSalvo?: (nome: string) => 
       setError("")
     } catch (error) {
       console.error("Erro ao cadastrar recepcionista:", error)
-      setError("Erro ao cadastrar. Tente novamente.")
+      setError(error instanceof Error ? error.message : "Erro ao cadastrar. Tente novamente.")
     } finally {
       setIsSubmitting(false)
     }

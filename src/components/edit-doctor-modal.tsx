@@ -50,7 +50,7 @@ export function EditDoctorModal({ doctor, onSalvo }: EditDoctorModalProps) {
       })
       // Aviso neutro: updateDoctor não informa se o banco recusou
       const nome = formData.name.trim().toUpperCase()
-      avisar(`Alterações de ${nome} aplicadas à lista.`, "info")
+      avisar(`Alterações de ${nome} salvas.`, "sucesso")
       onSalvo?.(nome)
       setOpen(false)
     } catch (err) {

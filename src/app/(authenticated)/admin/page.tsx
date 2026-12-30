@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react"
 import { useAuth } from "@/lib/auth-context"
+import { useProducao } from "@/lib/producao"
 import { createClient } from "@/lib/supabase/client"
 import { users as initialUsers, type User } from "@/lib/data"
 import { AddReceptionistModal } from "@/components/add-receptionist-modal"
@@ -46,6 +47,7 @@ export default function AdminPage() {
     isLoading,
   } = useAuth()
   const router = useRouter()
+  const producao = useProducao()
 
   const [usersList, setUsersList] = useState<User[]>(initialUsers)
   const [hoursForm, setHoursForm] = useState({
@@ -155,7 +157,7 @@ export default function AdminPage() {
     const nome = newProcName.trim()
     if (salvandoProc) return
     if (!nome) return setErroProc("Informe o nome do procedimento.")
-    if (procedures.includes(nome)) return setErroProc("Este procedimento já está cadastrado.")
+    if (procedures.some((p) => p.toLowerCase() === nome.toLowerCase())) return setErroProc("Este procedimento já está cadastrado.")
     setSalvandoProc(true)
     try {
       const { error } = await supabase.from("exam_procedures_list").insert([{ name: nome }])
@@ -173,7 +175,8 @@ export default function AdminPage() {
   }
 
   const handleDeleteProc = async (name: string) => {
-    if (!(await confirmar(`Remover procedimento "${name}"?`))) return
+    const qtd = examTypes.filter((t) => t.procedure === name).length
+    if (!(await confirmar(`Remover procedimento "${name}"?${qtd ? ` Os ${qtd} tipos de exame dele deixam de aparecer no agendamento.` : ""}`))) return
     await excluir(`proc:${name}`, async () => {
       const { error } = await supabase.from("exam_procedures_list").delete().eq("name", name)
       if (error) throw error
@@ -185,7 +188,7 @@ export default function AdminPage() {
     const nome = newExamTypeName.trim()
     if (!newExamTypeProc || salvandoTipo) return
     if (!nome) return setErroTipo("Informe o nome do tipo de exame.")
-    if (examTypes.some((t) => t.procedure === newExamTypeProc && t.name === nome)) return setErroTipo("Este tipo já está cadastrado neste procedimento.")
+    if (examTypes.some((t) => t.procedure === newExamTypeProc && t.name.toLowerCase() === nome.toLowerCase())) return setErroTipo("Este tipo já está cadastrado neste procedimento.")
     setSalvandoTipo(true)
     try {
       const { error } = await supabase.from("exam_types_list").insert([{ procedure_name: newExamTypeProc, name: nome }])
@@ -254,8 +257,11 @@ export default function AdminPage() {
   const handleRemoveDoctor = async (doctorId: string) => {
     if (doctorId === "1") return
     const doc = doctors.find((d) => d.id === doctorId)
-    if (!(await confirmar(`Excluir o médico ${doc?.name ?? ""}?`))) return
-    await excluir(`medico:${doctorId}`, () => removeDoctor(doctorId))
+    const hoje = new Date().toLocaleDateString("en-CA")
+    const marcadas = consultations.filter((c) => c.doctor_id === doctorId && c.date >= hoje).length
+    const alerta = marcadas ? ` Há ${marcadas} consulta(s) marcada(s) de hoje em diante com este médico: elas não são canceladas nem remarcadas.` : ""
+    if (!(await confirmar(`Excluir o médico ${doc?.name ?? ""}?${alerta}`))) return
+    await excluir(`medico:${doctorId}`, () => removeDoctor(doctorId), "Médico excluído.")
   }
 
   const handleRemoveReceptionist = async (receptionistId: string) => {
@@ -263,18 +269,17 @@ export default function AdminPage() {
     if (!(await confirmar(`Excluir a recepcionista ${rec?.name ?? ""}? Ela perde o acesso ao sistema.`))) return
     await excluir(`recep:${receptionistId}`, async () => {
       await removeReceptionist(receptionistId)
-      const receptionist = receptionists.find((r) => r.id === receptionistId)
-      if (receptionist) {
-        const updatedUsers = usersList.filter((u) => u.username !== receptionist.username)
+      if (rec) {
+        const updatedUsers = usersList.filter((u) => u.username !== rec.username)
         setUsersList(updatedUsers)
         localStorage.setItem("hto_users", JSON.stringify(updatedUsers))
       }
-    })
+    }, "Recepcionista excluída.")
   }
 
   const handleRemoveProcedencia = async (procedenciaId: string) => {
     if (await confirmar("Tem certeza que deseja excluir esta unidade?")) {
-      await excluir(`unidade:${procedenciaId}`, () => removeProcedencia(procedenciaId))
+      await excluir(`unidade:${procedenciaId}`, () => removeProcedencia(procedenciaId), "Unidade excluída.")
     }
   }
 
@@ -282,7 +287,7 @@ export default function AdminPage() {
     setSalvandoHorarios(true)
     try {
       await updateVisitingHours(hoursForm)
-      avisar("Horários enviados. Recarregue a página para conferir se foram gravados.", "info")
+      avisar("Horários salvos.", "sucesso")
     } catch (error) {
       console.error(error)
       avisar("Não foi possível salvar os horários.", "erro")
@@ -301,12 +306,12 @@ export default function AdminPage() {
 
     setAddingProcedencia(true)
     try {
-      await addProcedencia(newProcedenciaName)
+      if (!(await addProcedencia(newProcedenciaName))) throw new Error("não gravou")
       setNewProcedenciaName("")
       destacarUnidade(nome)
       avisar("Unidade cadastrada com sucesso!")
     } catch (error) {
-      avisar("Erro ao cadastrar unidade")
+      avisar("Erro ao cadastrar unidade", "erro")
     } finally {
       setAddingProcedencia(false)
     }
@@ -329,7 +334,8 @@ export default function AdminPage() {
     ...(buscaRecep.trim() ? [] : [{ id: "admin", name: "Administrador", username: "admin", original: null }]),
     ...recepFiltradas.map((r) => ({ id: r.id, name: r.name, username: r.username, original: r })),
   ]
-  const registrosDe = (nome: string) => stats.receptionistStats[chaveNome(nome)] || 0
+  // Internações + exames + consultas/retornos + entregas
+  const registrosDe = (nome: string) => (stats.receptionistStats[chaveNome(nome)] || 0) + producao.itens.filter((i) => chaveNome(i.nome) === chaveNome(nome)).length
   const acaoExcluir = (chave: string, onClick: () => void) => ({
     rotulo: "Excluir", icon: ICONES.excluir, perigo: true, onClick, ocupado: excluindo === chave, desabilitado: !!excluindo,
   })
@@ -342,8 +348,9 @@ export default function AdminPage() {
   const ABAS = [
     { value: "dashboard", label: "Dashboard", icone: ICONES.dashboard },
     { value: "team", label: "Equipe", icone: ICONES.pacientes, total: receptionists.length + doctors.length },
-    { value: "flow", label: "Fluxo", icone: ICONES.atividade },
+    { value: "flow", label: "Vagas", icone: ICONES.vagas },
     { value: "exams", label: "Exames", icone: ICONES.exames, total: procedures.length },
+    { value: "units", label: "Unidades e visitas", icone: ICONES.procedencia, total: procedencias.length },
     { value: "system", label: "Sistema", icone: ICONES.admin },
   ]
 
@@ -354,13 +361,19 @@ export default function AdminPage() {
         titulo="Administração"
         descricao="Equipe, fluxo, catálogo de exames e sistema"
         acoes={
-          <>
-            <TabsList aria-label="Áreas da administração" className="h-auto max-w-full flex flex-wrap justify-start gap-1 p-1.5 rounded-3xl bg-card border border-border/60">
+            <span className="inline-flex items-center gap-2 h-10 px-4 rounded-full border border-border/60 bg-card text-secondary-foreground text-xs font-medium">
+              <Shield aria-hidden className="h-4 w-4" />
+              Modo administrador
+            </span>
+        }
+      />
+
+      <TabsList aria-label="Áreas da administração" className="h-auto w-full grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-1 p-1.5 rounded-3xl bg-card border border-border/60">
               {ABAS.map(({ value, label, icone: Icone, total }) => (
                 <TabsTrigger
                   key={value}
                   value={value}
-                  className="flex-none h-10 rounded-full border-0 px-4 gap-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:font-semibold data-[state=active]:shadow-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  className="h-11 rounded-full border-0 px-4 gap-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:font-semibold data-[state=active]:shadow-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                 >
                   <Icone aria-hidden className="h-4 w-4" />
                   {label}
@@ -370,13 +383,6 @@ export default function AdminPage() {
                 </TabsTrigger>
               ))}
             </TabsList>
-            <span className="inline-flex items-center gap-2 h-10 px-4 rounded-full border border-border/60 bg-card text-secondary-foreground text-xs font-medium">
-              <Shield aria-hidden className="h-4 w-4" />
-              Modo administrador
-            </span>
-          </>
-        }
-      />
 
         {/* ===================== DASHBOARD ===================== */}
         <TabsContent value="dashboard" className="animate-in fade-in duration-150">
@@ -385,13 +391,14 @@ export default function AdminPage() {
 
         {/* ===================== EQUIPE ===================== */}
         <TabsContent value="team" className="animate-in fade-in duration-150 space-y-4">
-          <Grade>
-            <Bloco largura={8}>
-              <FaixaStatus rotulo="Resumo da equipe" grade="grid-cols-1 sm:grid-cols-3" itens={[
+          <FaixaStatus rotulo="Resumo da equipe" grade="grid-cols-1 sm:grid-cols-3" itens={[
                 { titulo: "Usuários", valor: receptionists.length + 1, detalhe: "incluindo o administrador", icon: ICONES.pacientes },
                 { titulo: "Médicos", valor: doctors.length, detalhe: "no corpo clínico", icon: ICONES.medico },
                 { titulo: "Recepcionistas", valor: receptionists.length, detalhe: "com acesso ao sistema", icon: ICONES.recepcionista },
               ]} />
+          <Grade className="items-stretch">
+            <Bloco largura={6}>
+              <Cartao>
               <Cabecalho icone={ICONES.medico} titulo="Corpo clínico" descricao={`${doctors.length} médicos cadastrados`} acao={<AddDoctorModal onSalvo={destacarMedico} />}>
                 <Busca valor={buscaMedico} onChange={setBuscaMedico} placeholder="Buscar por nome ou especialidade" />
               </Cabecalho>
@@ -402,18 +409,24 @@ export default function AdminPage() {
                 itens={medicosFiltrados}
                 chave={(d) => d.id}
                 nome={(d) => d.name}
-                colunas={[{ id: "especialidade", titulo: "Especialidade", valor: (d) => d.specialty, celula: (d) => d.specialty || "-" }]}
+                meta={(d) => d.specialty || "Sem especialidade"}
                 acoesExtras={(d) => <EditDoctorModal doctor={d} onSalvo={destacarMedico} />}
                 destaque={doctors.find((d) => d.name === medicoDestaque)?.id}
                 acoes={(d) => (d.id !== "1" ? [acaoExcluir(`medico:${d.id}`, () => handleRemoveDoctor(d.id))] : [])}
-                porPagina={12}
+                porPagina={10}
                 chaveFiltro={buscaMedico}
                 carregando={isLoading}
                 vazio={vazioBusca("Nenhum médico encontrado", buscaMedico, setBuscaMedico)}
+                lista
+                ordemInicial={{ coluna: "nome", direcao: "asc" }}
+                alturaMaxima={null}
+                className={NO_CARTAO}
               />
+              </Cartao>
             </Bloco>
 
-            <Bloco largura={4} className="md:col-span-12">
+            <Bloco largura={6}>
+              <Cartao>
               <Cabecalho icone={ICONES.recepcionista} titulo="Recepcionistas" descricao={`${receptionists.length} com acesso ao sistema`} acao={<AddReceptionistModal onSalvo={destacarRecep} />}>
                 <Busca valor={buscaRecep} onChange={setBuscaRecep} placeholder="Buscar por nome ou usuário" />
               </Cabecalho>
@@ -424,22 +437,20 @@ export default function AdminPage() {
                 itens={linhasRecep}
                 chave={(r) => r.id}
                 nome={(r) => r.name}
-                meta={(r) => r.username}
-                colunas={[{
-                  id: "registros", titulo: "Registros",
-                  valor: (r) => (r.original ? registrosDe(r.name) : null),
-                  celula: (r) => r.original
-                    ? <span className="font-semibold">{registrosDe(r.name)}</span>
-                    : <SeloStatus rotulo="Sistema" tom="neutro" />,
-                }]}
+                meta={(r) => (r.original ? `${r.username} · ${registrosDe(r.name)} ${registrosDe(r.name) === 1 ? "registro" : "registros"}` : `${r.username} · Sistema`)}
                 acoesExtras={(r) => r.original && <EditReceptionistModal receptionist={r.original} onSalvo={destacarRecep} />}
                 acoes={(r) => (r.original ? [acaoExcluir(`recep:${r.id}`, () => handleRemoveReceptionist(r.id))] : [])}
                 destaque={receptionists.find((r) => r.name === recepDestaque)?.id}
-                porPagina={12}
+                porPagina={10}
                 chaveFiltro={buscaRecep}
                 carregando={isLoading}
                 vazio={vazioBusca("Nenhuma recepcionista encontrada", buscaRecep, setBuscaRecep)}
+                lista
+                ordemInicial={{ coluna: "nome", direcao: "asc" }}
+                alturaMaxima={null}
+                className={NO_CARTAO}
               />
+              </Cartao>
             </Bloco>
           </Grade>
         </TabsContent>
@@ -447,9 +458,114 @@ export default function AdminPage() {
         {/* ===================== FLUXO ===================== */}
         <TabsContent value="flow" className="animate-in fade-in duration-150 space-y-4">
           <DoctorSlotsManager />
+        </TabsContent>
 
-          <Grade>
-            <Bloco largura={4} className="md:col-span-12 xl:sticky xl:top-24">
+        {/* ===================== EXAMES ===================== */}
+        <TabsContent value="exams" className="animate-in fade-in duration-150 space-y-4">
+          <Grade className="items-stretch">
+            <Bloco largura={4}>
+              <Cartao>
+              <Cabecalho icone={ICONES.formulario} titulo="Procedimentos" descricao={`${procedures.length} cadastrados · toque para ver os tipos`}>
+                <div>
+                  <div className="flex gap-2">
+                    <Input
+                      placeholder="Novo procedimento"
+                      aria-label="Novo procedimento"
+                      aria-invalid={!!erroProc}
+                      aria-describedby={erroProc ? "erro-proc" : undefined}
+                      value={newProcName}
+                      onChange={(e) => { setNewProcName(e.target.value); setErroProc("") }}
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleAddProc() } }}
+                      className="h-10 border-input"
+                    />
+                    <BotaoOcupado onClick={handleAddProc} ocupado={salvandoProc} textoOcupado="" size="icon" className="h-10 w-10 shrink-0" aria-label="Adicionar procedimento">
+                      <ICONES.novo className="h-4 w-4" />
+                    </BotaoOcupado>
+                  </div>
+                  <ErroCampo id="erro-proc" texto={erroProc} />
+                </div>
+              </Cabecalho>
+              <Listagem
+                rotulo="Procedimentos"
+                tituloNome="Procedimento"
+                ordenarPorNome
+                itens={procedures}
+                chave={(p) => p}
+                nome={(p) => p}
+                meta={(p) => `${examTypes.filter((t) => t.procedure === p).length} tipos de exame`}
+                onAbrir={(p) => { setNewExamTypeProc(p); setErroTipo("") }}
+                selecionado={newExamTypeProc}
+                acoes={(p) => [acaoExcluir(`proc:${p}`, () => handleDeleteProc(p))]}
+                destaque={procDestaque}
+                carregando={carregandoExames}
+                erro={erroExames}
+                onTentarNovamente={loadExamConfigs}
+                vazio={{ titulo: "Nenhum procedimento cadastrado", dica: "Cadastre o primeiro no campo acima.", icon: ICONES.formulario }}
+                lista
+                ordemInicial={{ coluna: "nome", direcao: "asc" }}
+                alturaMaxima={null}
+                className={NO_CARTAO}
+              />
+              </Cartao>
+            </Bloco>
+
+            <Bloco largura={8}>
+              <Cartao>
+              <Cabecalho
+                icone={ICONES.exames}
+                titulo={newExamTypeProc ? `Tipos de exame de ${newExamTypeProc}` : "Tipos de exame"}
+                descricao={`${tiposDoProc.length} cadastrados`}
+              >
+                <div>
+                  <div className="flex gap-2">
+                    <Input
+                      placeholder={newExamTypeProc ? "Novo tipo de exame" : "Cadastre um procedimento primeiro"}
+                      aria-label="Novo tipo de exame"
+                      aria-invalid={!!erroTipo}
+                      aria-describedby={erroTipo ? "erro-tipo" : undefined}
+                      disabled={!newExamTypeProc}
+                      value={newExamTypeName}
+                      onChange={(e) => { setNewExamTypeName(e.target.value); setErroTipo("") }}
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleAddExamType() } }}
+                      className="h-10 border-input"
+                    />
+                    <BotaoOcupado onClick={handleAddExamType} ocupado={salvandoTipo} textoOcupado="Adicionando..." disabled={!newExamTypeProc} className="h-10 shrink-0 gap-1" aria-label="Adicionar tipo de exame">
+                      <ICONES.novo className="h-4 w-4" />
+                      <span className="hidden sm:inline">Adicionar</span>
+                    </BotaoOcupado>
+                  </div>
+                  <ErroCampo id="erro-tipo" texto={erroTipo} />
+                </div>
+              </Cabecalho>
+              <Listagem
+                rotulo="Tipos de exame"
+                tituloNome="Tipo de exame"
+                ordenarPorNome
+                itens={tiposDoProc}
+                chave={(t) => t.name}
+                nome={(t) => t.name}
+                acoes={(t) => [acaoExcluir(`tipo:${t.name}`, () => handleDeleteExamType(t.procedure, t.name))]}
+                destaque={tipoDestaque}
+                porPagina={8}
+                lista
+                ordemInicial={{ coluna: "nome", direcao: "asc" }}
+                alturaMaxima={null}
+                className={NO_CARTAO}
+                chaveFiltro={newExamTypeProc}
+                carregando={carregandoExames}
+                erro={erroExames}
+                onTentarNovamente={loadExamConfigs}
+                vazio={{ titulo: newExamTypeProc ? "Nenhum tipo cadastrado para este procedimento" : "Cadastre um procedimento primeiro", icon: ICONES.exames }}
+              />
+              </Cartao>
+            </Bloco>
+          </Grade>
+        </TabsContent>
+
+        {/* ===================== UNIDADES E VISITAS ===================== */}
+        <TabsContent value="units" className="animate-in fade-in duration-150">
+          <Grade className="items-stretch">
+            <Bloco largura={4} className="md:col-span-12 [&>section]:h-full">
               <Secao icon={ICONES.horario} titulo="Horários de visita" detalhe="Exibidos na ficha de internação">
                 <div className="space-y-4">
                   {[
@@ -477,6 +593,7 @@ export default function AdminPage() {
             </Bloco>
 
             <Bloco largura={8}>
+              <Cartao>
               <Cabecalho icone={ICONES.procedencia} titulo="Unidades de procedência" descricao={`${procedencias.length} origens de pacientes`}>
                 <div>
                   <div className="flex flex-wrap gap-2">
@@ -514,121 +631,24 @@ export default function AdminPage() {
                 acoesExtras={(p) => <EditProcedenciaModal procedencia={p} />}
                 acoes={(p) => [acaoExcluir(`unidade:${p.id}`, () => handleRemoveProcedencia(p.id))]}
                 destaque={procedencias.find((p) => p.name === unidadeDestaque)?.id}
-                porPagina={15}
+                porPagina={8}
+                lista
+                ordemInicial={{ coluna: "nome", direcao: "asc" }}
+                alturaMaxima={null}
+                className={NO_CARTAO}
                 chaveFiltro={buscaUnidade}
                 carregando={isLoading}
                 vazio={vazioBusca(procedencias.length === 0 ? "Nenhuma unidade cadastrada" : "Nenhuma unidade encontrada", buscaUnidade, setBuscaUnidade)}
               />
-            </Bloco>
-          </Grade>
-        </TabsContent>
-
-        {/* ===================== EXAMES ===================== */}
-        <TabsContent value="exams" className="animate-in fade-in duration-150 space-y-4">
-          <Grade>
-            <Bloco largura={4}>
-              <section className="rounded-3xl bg-primary text-primary-foreground p-5">
-                <h2 className="text-base font-semibold">Catálogo de agendamento</h2>
-                <p className="text-xs text-white/85">Escolha um procedimento para ver e cadastrar os tipos de exame dele</p>
-                <dl className="mt-4 grid grid-cols-2 gap-3">
-                  {[{ r: "procedimentos", v: procedures.length }, { r: "tipos de exame", v: examTypes.length }].map((k) => (
-                    <div key={k.r} className="rounded-2xl bg-white/15 p-3 flex flex-col-reverse">
-                      <dt className="text-xs">{k.r}</dt>
-                      <dd className="text-4xl font-semibold tabular-nums leading-none mb-1">{k.v}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-              <Cabecalho icone={ICONES.formulario} titulo="Procedimentos" descricao={`${procedures.length} cadastrados`}>
-                <div>
-                  <div className="flex gap-2">
-                    <Input
-                      placeholder="Novo procedimento"
-                      aria-label="Novo procedimento"
-                      aria-invalid={!!erroProc}
-                      aria-describedby={erroProc ? "erro-proc" : undefined}
-                      value={newProcName}
-                      onChange={(e) => { setNewProcName(e.target.value); setErroProc("") }}
-                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleAddProc() } }}
-                      className="h-10 border-input"
-                    />
-                    <BotaoOcupado onClick={handleAddProc} ocupado={salvandoProc} textoOcupado="" size="icon" className="h-10 w-10 shrink-0" aria-label="Adicionar procedimento">
-                      <ICONES.novo className="h-4 w-4" />
-                    </BotaoOcupado>
-                  </div>
-                  <ErroCampo id="erro-proc" texto={erroProc} />
-                </div>
-              </Cabecalho>
-              <Listagem
-                rotulo="Procedimentos"
-                tituloNome="Procedimento"
-                ordenarPorNome
-                itens={procedures}
-                chave={(p) => p}
-                nome={(p) => p}
-                meta={(p) => `${examTypes.filter((t) => t.procedure === p).length} tipos de exame`}
-                onAbrir={(p) => { setNewExamTypeProc(p); setErroTipo("") }}
-                selecionado={newExamTypeProc}
-                acoes={(p) => [acaoExcluir(`proc:${p}`, () => handleDeleteProc(p))]}
-                destaque={procDestaque}
-                carregando={carregandoExames}
-                erro={erroExames}
-                onTentarNovamente={loadExamConfigs}
-                vazio={{ titulo: "Nenhum procedimento cadastrado", dica: "Cadastre o primeiro no campo acima.", icon: ICONES.formulario }}
-              />
-            </Bloco>
-
-            <Bloco largura={8}>
-              <Cabecalho
-                icone={ICONES.exames}
-                titulo={newExamTypeProc ? `Tipos de exame de ${newExamTypeProc}` : "Tipos de exame"}
-                descricao={`${tiposDoProc.length} cadastrados`}
-              >
-                <div>
-                  <div className="flex gap-2">
-                    <Input
-                      placeholder={newExamTypeProc ? "Novo tipo de exame" : "Cadastre um procedimento primeiro"}
-                      aria-label="Novo tipo de exame"
-                      aria-invalid={!!erroTipo}
-                      aria-describedby={erroTipo ? "erro-tipo" : undefined}
-                      disabled={!newExamTypeProc}
-                      value={newExamTypeName}
-                      onChange={(e) => { setNewExamTypeName(e.target.value); setErroTipo("") }}
-                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleAddExamType() } }}
-                      className="h-10 border-input"
-                    />
-                    <BotaoOcupado onClick={handleAddExamType} ocupado={salvandoTipo} textoOcupado="Adicionando..." disabled={!newExamTypeProc} className="h-10 shrink-0 gap-1" aria-label="Adicionar tipo de exame">
-                      <ICONES.novo className="h-4 w-4" />
-                      <span className="hidden sm:inline">Adicionar</span>
-                    </BotaoOcupado>
-                  </div>
-                  <ErroCampo id="erro-tipo" texto={erroTipo} />
-                </div>
-              </Cabecalho>
-              <Listagem
-                rotulo="Tipos de exame"
-                tituloNome="Tipo de exame"
-                ordenarPorNome
-                itens={tiposDoProc}
-                chave={(t) => t.name}
-                nome={(t) => t.name}
-                acoes={(t) => [acaoExcluir(`tipo:${t.name}`, () => handleDeleteExamType(t.procedure, t.name))]}
-                destaque={tipoDestaque}
-                porPagina={15}
-                chaveFiltro={newExamTypeProc}
-                carregando={carregandoExames}
-                erro={erroExames}
-                onTentarNovamente={loadExamConfigs}
-                vazio={{ titulo: newExamTypeProc ? "Nenhum tipo cadastrado para este procedimento" : "Cadastre um procedimento primeiro", icon: ICONES.exames }}
-              />
+              </Cartao>
             </Bloco>
           </Grade>
         </TabsContent>
 
         {/* ===================== SISTEMA ===================== */}
         <TabsContent value="system" className="animate-in fade-in duration-150">
-          <Grade>
-            <Bloco largura={4} className="md:col-span-12">
+          <Grade className="items-stretch">
+            <Bloco largura={4} className="md:col-span-12 [&>section]:h-full">
               <Secao icon={ICONES.importar} titulo="Importar e exportar" detalhe="Dados das internações">
                 <p className="text-[34px] leading-none font-semibold tabular-nums text-foreground">{patients.length.toLocaleString("pt-BR")}</p>
                 <p className="mt-1.5 mb-4 text-xs text-muted-foreground">registros carregados</p>
@@ -645,7 +665,7 @@ export default function AdminPage() {
                 </div>
               </Secao>
             </Bloco>
-            <Bloco largura={8}>
+            <Bloco largura={8} className="[&>section]:h-full">
               <PainelImagemSection />
             </Bloco>
             <Bloco largura={12}>
@@ -658,6 +678,12 @@ export default function AdminPage() {
 }
 
 // ---------- Peças visuais compartilhadas pelas abas ----------
+
+/** Título e lista num cartão só: colunas vizinhas começam e terminam juntas. */
+const NO_CARTAO = "rounded-none border-0 border-t"
+function Cartao({ children }: { children: React.ReactNode }) {
+  return <div className="h-full overflow-hidden rounded-3xl border border-border/60 bg-card [&>section]:rounded-none [&>section]:border-0">{children}</div>
+}
 
 /** Título da listagem com busca ou cadastro, acima da `Listagem`. */
 function Cabecalho({

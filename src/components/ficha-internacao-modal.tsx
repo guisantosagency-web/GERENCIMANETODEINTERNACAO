@@ -522,7 +522,7 @@ export function FichaInternacaoModal({ patient }: FichaInternacaoModalProps) {
           <FileText className="h-4 w-4" />
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-5xl max-h-[90dvh] overflow-y-auto gap-0 p-0 rounded-2xl">
+      <DialogContent className="popup-app sm:max-w-5xl max-h-[90dvh] overflow-y-auto gap-0 p-0 rounded-2xl">
         <DialogHeader className="px-6 py-4 border-b bg-card sticky top-0 z-10">
           <DialogTitle className="flex items-center gap-3">
             <Selo icon={ICONES.formulario} />

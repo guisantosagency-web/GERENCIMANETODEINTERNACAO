@@ -14,7 +14,8 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { avisar } from "@/lib/feedback"
 import { cn } from "@/lib/utils"
 import { FOCO } from "@/components/central-dashboards/ui"
-import { CabecalhoPagina, Grade, Bloco, PainelLateral, ICONES } from "@/components/pagina"
+import { CabecalhoPagina, Grade, Bloco, PainelLateral, ICONES, POPUP } from "@/components/pagina"
+import { mesmoPaciente } from "@/lib/regras-exames"
 import { Listagem, SeloStatus, BotaoOcupado, useDestaque, type TomStatus } from "@/components/listagem"
 import { Skeleton } from "@/components/ui/skeleton"
 
@@ -88,6 +89,12 @@ const maskCNS = (v: string) => { const d = dig(v).slice(0, 15); return [d.slice(
 const maskTel = (v: string) => { const d = dig(v).slice(0, 11); if (d.length <= 2) return d; if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`; if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`; return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` }
 const MASCARAS: Record<string, (v: string) => string> = { cpf: maskCPF, sus: maskCNS, telefone: maskTel, telefone2: maskTel }
 type Ordem = "recentes" | "nome"
+
+// Documento incompleto ou corrompido na importação (ex.: "7,00E+14") não identifica ninguém
+const cpfValido = (v?: string | null) => (dig(v || "").length === 11 ? dig(v || "") : "")
+const susValido = (v?: string | null) => (/^[\d\s]+$/.test(v || "") && dig(v || "").length === 15 ? dig(v || "") : "")
+// O mesmo CPF está gravado com pontos em umas tabelas e só com números em outras
+const formasCPF = (v?: string | null) => { const d = cpfValido(v); return d ? [d, maskCPF(d)] : [] }
 
 export default function PacientesPage() {
   const [searchTerm, setSearchTerm] = useState("")
@@ -198,19 +205,31 @@ export default function PacientesPage() {
     setMostrarTudo(false)
     window.scrollTo({ top: 0 })
     try {
-      const cpf = patient.cpf || ""
-      const sus = patient.sus || ""
-      const nome = patient.full_name
-      const porNome = (q: any, col: string) => q.ilike(col, `%${nome}%`).limit(20)
+      const cpfs = formasCPF(patient.cpf)
+      const sus = susValido(patient.sus)
+      const nome = patient.full_name.trim().replace(/[%_\\]/g, "\\$&")
+      const eu = { patient_name: patient.full_name, cpf: cpfValido(patient.cpf), sus }
 
-      const exameBase = supabase.from("exam_appointments").select("*")
+      // Procura por documento e por nome exato; homônimos com documento diferente ficam de fora
+      const buscar = async (tabela: string, colNome: string, colSus: string | null, ordem: string) => {
+        const base = () => supabase.from(tabela).select("*").order(ordem, { ascending: false })
+        const respostas = await Promise.all([
+          base().ilike(colNome, nome),
+          ...(cpfs.length ? [base().in("cpf", cpfs)] : []),
+          ...(sus && colSus ? [base().in(colSus, [sus, maskCNS(sus)])] : []),
+        ])
+        const erro = respostas.find(r => r.error)?.error ?? null
+        const unicos = new Map<string, any>()
+        respostas.forEach(r => (r.data || []).forEach((x: any) => unicos.set(x.id, x)))
+        const data = [...unicos.values()].filter(x => mesmoPaciente(eu, { patient_name: x[colNome], cpf: cpfValido(x.cpf), sus: susValido(colSus ? x[colSus] : "") }))
+        return { data, error: erro }
+      }
+
       const [internacoes, exames, triagens, consultas] = await Promise.all([
-        cpf ? supabase.from("patients").select("*").eq("cpf", cpf).order("created_at", { ascending: false }) : porNome(supabase.from("patients").select("*"), "paciente"),
-        cpf || sus
-          ? exameBase.or([cpf && `cpf.eq.${cpf}`, sus && `sus.eq.${sus}`].filter(Boolean).join(",")).order("exam_date", { ascending: false })
-          : porNome(exameBase, "patient_name"),
-        cpf ? supabase.from("surgery_triage").select("*").eq("cpf", cpf).order("created_at", { ascending: false }) : porNome(supabase.from("surgery_triage").select("*"), "patient_name"),
-        cpf ? supabase.from("consultations").select("*").eq("cpf", cpf).order("created_at", { ascending: false }) : porNome(supabase.from("consultations").select("*"), "patient_name"),
+        buscar("patients", "paciente", "sus", "created_at"),
+        buscar("exam_appointments", "patient_name", "sus", "exam_date"),
+        buscar("surgery_triage", "patient_name", null, "created_at"),
+        buscar("consultations", "patient_name", "sus_card", "created_at"),
       ])
 
       if (pedido !== pedidoHistorico.current) return
@@ -273,12 +292,15 @@ export default function PacientesPage() {
 
   const CAMPOS_EDICAO = ["full_name", "cpf", "sus", "rg", "data_nascimento", "sexo", "tipagem_sanguinea", "telefone", "telefone2", "email", "estado", "municipio", "cep", "endereco", "bairro", "nome_mae", "nome_pai"] as const
 
+  const formInicial = useRef<Record<string, string>>({})
+
   const iniciarEdicao = () => {
     if (!selected) return
     const f: Record<string, string> = {}
     CAMPOS_EDICAO.forEach(k => { f[k] = String((selected as any)[k] ?? "") })
     f.data_nascimento = paraISO(f.data_nascimento)
     Object.keys(MASCARAS).forEach(k => { f[k] = MASCARAS[k](f[k] || "") })
+    formInicial.current = f
     setForm(f)
     setErroNome(false)
     setEditando(true)
@@ -288,26 +310,40 @@ export default function PacientesPage() {
     if (!selected || salvando) return
     const nome = (form.full_name || "").trim().toUpperCase()
     if (!nome) { setErroNome(true); avisar("Informe o nome do paciente.", "aviso"); return }
+    // Só o que foi alterado é gravado: o resto do cadastro fica exatamente como está
+    const mudou = CAMPOS_EDICAO.filter(k => (form[k] || "") !== (formInicial.current[k] || ""))
+    if (!mudou.length) { setEditando(false); return }
+    if (mudou.includes("cpf") && form.cpf && !cpfValido(form.cpf)) { avisar("CPF incompleto: são 11 números.", "aviso"); return }
+    if (mudou.includes("sus") && form.sus && !susValido(form.sus)) { avisar("Cartão SUS incompleto: são 15 números.", "aviso"); return }
     setSalvando(true)
     try {
       const v = (k: string) => (form[k] || "").trim() || null
       const dados: Record<string, any> = {}
-      CAMPOS_EDICAO.forEach(k => { dados[k] = v(k) })
-      dados.full_name = nome
-      dados.sus = dados.sus ? dig(dados.sus) : null // o cartão SUS é gravado só com números
-      dados.estado = v("estado") || "MA"
+      mudou.forEach(k => { dados[k] = v(k) })
+      if (dados.full_name) dados.full_name = nome
+      if (dados.sus) dados.sus = dig(dados.sus) // o cartão SUS é gravado só com números
       if (dados.municipio) dados.municipio = String(dados.municipio).toUpperCase()
+
+      if (dados.cpf) {
+        const { data: outro, error } = await supabase.from("master_patients").select("full_name").in("cpf", formasCPF(dados.cpf)).neq("id", selected.id).limit(1)
+        if (error) throw error
+        if (outro?.length) { avisar(`Esse CPF já está no cadastro de ${outro[0].full_name}.`, "erro"); return }
+      }
       dados.ultima_atualizacao_em = new Date().toISOString()
 
       const { error } = await supabase.from("master_patients").update(dados).eq("id", selected.id)
       if (error) throw error
 
-      // Mantém os agendamentos de exame do paciente coerentes (localizados pelo CPF/SUS antigos)
-      const chaves = [selected.cpf && `cpf.eq.${selected.cpf}`, selected.sus && `sus.eq.${selected.sus}`].filter(Boolean) as string[]
-      if (chaves.length) {
-        const { error: e2 } = await supabase.from("exam_appointments")
-          .update({ patient_name: nome, cpf: dados.cpf, sus: dados.sus, municipio: dados.municipio, estado: dados.estado })
-          .or(chaves.join(","))
+      // Leva a alteração aos agendamentos de exame: documento antigo E mesmo nome, para não atingir outra pessoa
+      const paraExames: Record<string, any> = {}
+      if (dados.full_name) paraExames.patient_name = dados.full_name
+      for (const k of ["cpf", "sus", "municipio", "estado"]) if (k in dados) paraExames[k] = dados[k]
+      if (paraExames.cpf) paraExames.cpf = dig(paraExames.cpf)
+      const cpfs = formasCPF(selected.cpf)
+      const susAntigo = susValido(selected.sus)
+      if (Object.keys(paraExames).length && (cpfs.length || susAntigo)) {
+        const q = supabase.from("exam_appointments").update(paraExames).ilike("patient_name", selected.full_name.trim().replace(/[%_\\]/g, "\\$&"))
+        const { error: e2 } = await (cpfs.length ? q.in("cpf", cpfs) : q.eq("sus", susAntigo))
         if (e2) {
           console.error("Erro ao sincronizar exames:", e2)
           avisar("Cadastro salvo, mas os agendamentos de exame não foram atualizados.", "aviso")
@@ -477,7 +513,7 @@ export default function PacientesPage() {
         </Grade>
 
         <Sheet open={editando} onOpenChange={o => { if (!salvando) setEditando(o) }}>
-          <SheetContent side="right" className="w-full sm:max-w-[560px] p-0 bg-muted flex flex-col overflow-hidden">
+          <SheetContent side="right" className={POPUP}>
             <SheetTitle className="sr-only">Editar paciente</SheetTitle>
             <SheetDescription className="sr-only">Altere os dados cadastrais do paciente</SheetDescription>
             <div className="px-6 py-5 bg-card border-b border-border">

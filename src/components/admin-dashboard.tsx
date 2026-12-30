@@ -1,5 +1,6 @@
 "use client"
 
+import { useProducao } from "@/lib/producao"
 import { useMemo, useState } from "react"
 import { ehPacienteTeste } from "@/lib/paciente-teste"
 import { dentroDoPeriodo, paraIsoData, type Periodo as PeriodoGlobal } from "@/lib/periodo"
@@ -8,7 +9,7 @@ import { Baby, Home, ArrowRight, ChevronDown, ChevronUp, MapPin } from "lucide-r
 import { useAuth } from "@/lib/auth-context"
 import { cn } from "@/lib/utils"
 import { Evolucao, FOCO, Secao, montarSerie } from "@/components/central-dashboards/ui"
-import { BarraFerramentas, Bloco, Grade, ICONES } from "@/components/pagina"
+import { Bloco, Grade, ICONES } from "@/components/pagina"
 import { FaixaStatus, rolarPara } from "@/components/central-dashboards/painel-internacoes"
 import { Listagem } from "@/components/listagem"
 
@@ -95,7 +96,25 @@ export function AdminDashboard({ onAbrirEquipe, periodoGlobal }: { onAbrirEquipe
     })
   }, [patients, periodo, periodoGlobal])
 
-  const ranking = useMemo(() => agrupar(noPeriodo, p => p.recepcionista), [noPeriodo])
+  // Produtividade: internações mais exames, consultas/retornos e entregas, no mesmo período
+  const producao = useProducao()
+  const atividades = useMemo(() => {
+    const hoje = new Date()
+    const inicio = format(new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - (periodo === "hoje" || periodo === "tudo" ? 0 : Number(periodo) - 1)), "yyyy-MM-dd")
+    const outras = producao.itens.filter(i => periodoGlobal ? dentroDoPeriodo(i.data, periodoGlobal) : periodo === "tudo" || i.data >= inicio)
+    return [...noPeriodo.map(p => ({ nome: p.recepcionista, modulo: "Internações" })), ...outras]
+  }, [noPeriodo, producao.itens, periodo, periodoGlobal])
+  const ranking = useMemo(() => agrupar(atividades, a => a.nome), [atividades])
+  const porModulo = useMemo(() => {
+    const m = new Map<string, Record<string, number>>()
+    for (const a of atividades) {
+      const c = chaveNome(a.nome), atual = m.get(c) || {}
+      atual[a.modulo] = (atual[a.modulo] || 0) + 1
+      m.set(c, atual)
+    }
+    return m
+  }, [atividades])
+  const detalhar = (chave: string) => Object.entries(porModulo.get(chave) || {}).map(([modulo, n]) => `${modulo} ${n}`).join(" · ")
   const nomeSelecionada = ranking.find(r => r.chave === selecionada)?.nome
 
   // Base dos indicadores e das cidades: período + recepcionista selecionada
@@ -153,9 +172,18 @@ export function AdminDashboard({ onAbrirEquipe, periodoGlobal }: { onAbrirEquipe
   const rotuloPeriodo = periodoGlobal ? periodoGlobal.rotulo.toLowerCase() : PERIODOS.find(p => p.value === periodo)!.label.toLowerCase()
 
   return (
-    <Grade>
-      <Bloco largura={8}>
+    <Grade className="items-stretch">
+      <Bloco largura={12}>
+        <FaixaStatus rotulo="Visão geral" itens={[
+          { titulo: "Internações", valor: numero(indicadores.total), detalhe: selecionada ? `${pct(indicadores.total, totalPeriodo)}% do período` : "registros no período", icon: ICONES.internacoes, onAbrir: rolarPara("ranking-recepcao"), rotuloAcao: "Ver registros por recepcionista" },
+          { titulo: "Crianças (0–13)", valor: numero(indicadores.criancas), detalhe: "das internações", icon: Baby, pct: pct(indicadores.criancas, indicadores.total) },
+          { titulo: "Residência", valor: numero(indicadores.residencia), detalhe: "das internações", icon: Home, pct: pct(indicadores.residencia, indicadores.total) },
+          { titulo: "Consultas hoje", valor: numero(consultasHoje.total), detalhe: `${consultasHoje.presentes} aguardando · ${consultasHoje.atendidas} atendidas`, icon: ICONES.consulta },
+        ]} />
+      </Bloco>
+      <Bloco largura={8} className="md:col-span-12">
         <Secao
+          className="h-full flex flex-col"
           icon={ICONES.grafico}
           titulo="Evolução das internações"
           detalhe={`${evolucao.modo === "mes" ? "Por mês" : "Por dia"} · ${selecionada ? `registros de ${nomeSelecionada}` : !periodoGlobal && periodo === "tudo" ? "todo o período" : rotuloPeriodo}`}
@@ -193,105 +221,9 @@ export function AdminDashboard({ onAbrirEquipe, periodoGlobal }: { onAbrirEquipe
         >
           <Evolucao serie={evolucao.serie} />
         </Secao>
-
-        <FaixaStatus rotulo="Visão geral" itens={[
-          { titulo: "Internações", valor: numero(indicadores.total), detalhe: selecionada ? `${pct(indicadores.total, totalPeriodo)}% do período` : "registros no período", icon: ICONES.internacoes, onAbrir: rolarPara("ranking-recepcao"), rotuloAcao: "Ver registros por recepcionista" },
-          { titulo: "Crianças (0–13)", valor: numero(indicadores.criancas), detalhe: "das internações", icon: Baby, pct: pct(indicadores.criancas, indicadores.total) },
-          { titulo: "Residência", valor: numero(indicadores.residencia), detalhe: "das internações", icon: Home, pct: pct(indicadores.residencia, indicadores.total) },
-          { titulo: "Consultas hoje", valor: numero(consultasHoje.total), detalhe: `${consultasHoje.presentes} aguardando · ${consultasHoje.atendidas} atendidas`, icon: ICONES.consulta },
-        ]} />
-
-        <div id="ranking-recepcao" className="space-y-4 scroll-mt-24">
-          <BarraFerramentas
-            fim={
-              <div className="relative w-full sm:w-56">
-                <ICONES.buscar aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <input
-                  value={busca}
-                  onChange={e => setBusca(e.target.value)}
-                  placeholder="Buscar recepcionista"
-                  aria-label="Buscar recepcionista"
-                  className={cn("w-full h-10 pl-9 pr-9 rounded-full bg-muted border border-transparent text-sm", FOCO)}
-                />
-                {busca && (
-                  <button type="button" onClick={() => setBusca("")} aria-label="Limpar busca" className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-muted-foreground hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    <ICONES.fechar className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-            }
-          >
-            <div className="min-w-0">
-              <h2 className="text-base font-semibold text-foreground">Registros por recepcionista</h2>
-              <p className="text-xs text-muted-foreground">Clique em um nome para filtrar o painel</p>
-            </div>
-          </BarraFerramentas>
-
-          <Listagem
-            rotulo="Registros por recepcionista"
-            tituloNome="Recepcionista"
-            ordenarPorNome
-            itens={rankingVisivel}
-            chave={r => r.chave}
-            nome={r => r.nome}
-            meta={r => `${ranking.indexOf(r) + 1}º no ranking`}
-            colunas={[
-              { id: "total", titulo: "Registros", alinhar: "direita", valor: r => r.total, celula: r => <span className="font-semibold text-foreground">{r.total}</span> },
-              {
-                id: "parte", titulo: "Participação", valor: r => r.total,
-                celula: r => (
-                  <div className="flex items-center gap-2">
-                    <span aria-hidden className="h-1.5 w-24 rounded-full bg-muted overflow-hidden">
-                      <span className="block h-full rounded-full bg-chart" style={{ width: `${Math.max(2, (r.total / maiorRanking) * 100)}%` }} />
-                    </span>
-                    <span className="text-xs text-muted-foreground">{pct(r.total, totalPeriodo)}%</span>
-                  </div>
-                ),
-              },
-            ]}
-            onAbrir={r => setSelecionada(selecionada === r.chave ? null : r.chave)}
-            selecionado={selecionada}
-            carregando={isLoading}
-            alturaMaxima={null}
-            vazio={{
-              titulo: ranking.length === 0 ? "Nenhuma internação neste período" : "Nenhuma recepcionista encontrada",
-              icon: ICONES.ranking,
-              filtros: busca.trim() ? [`Busca: ${busca}`] : [],
-              acao: busca ? { rotulo: "Limpar busca", onClick: () => setBusca("") } : undefined,
-            }}
-          />
-
-          {!busca.trim() && ranking.length > TOP_INICIAL && (
-            <button
-              type="button"
-              onClick={() => setVerTodas(v => !v)}
-              aria-expanded={verTodas}
-              className={cn("w-full py-2.5 rounded-lg border bg-card text-sm font-medium text-brand-strong hover:bg-muted inline-flex items-center justify-center gap-1.5 transition-colors duration-150", FOCO)}
-            >
-              {verTodas ? <>Mostrar só as {TOP_INICIAL} primeiras <ChevronUp className="h-3.5 w-3.5" /></> : <>Ver todas ({ranking.length}) <ChevronDown className="h-3.5 w-3.5" /></>}
-            </button>
-          )}
-        </div>
       </Bloco>
-
       <Bloco largura={4} className="md:col-span-12">
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-1 gap-4 items-start">
-          <Secao
-            icon={ICONES.pacientes}
-            titulo="Equipe"
-            acao={onAbrirEquipe && (
-              <button type="button" onClick={onAbrirEquipe} aria-label="Gerenciar equipe" title="Gerenciar equipe" className={cn("h-9 px-3 inline-flex items-center gap-1.5 rounded-full bg-muted text-sm font-medium text-brand-strong hover:bg-brand-soft", FOCO)}>
-                Gerenciar <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            )}
-          >
-            <div className="space-y-2">
-              <MiniNumero icone={ICONES.recepcionista} rotulo="Usuários" valor={receptionists.length + 1} />
-              <MiniNumero icone={ICONES.recepcionista} rotulo="Recepção" valor={receptionists.length} />
-              <MiniNumero icone={ICONES.medico} rotulo="Médicos" valor={doctors.length} />
-            </div>
-          </Secao>
-          <Secao icon={MapPin} titulo="Cidades de origem" detalhe="As 8 com mais internações">
+          <Secao icon={MapPin} titulo="Cidades de origem" detalhe="As 8 com mais internações" className="h-full">
             <ul className="space-y-3">
               {cidades.length === 0 && <li className="text-sm text-muted-foreground text-center py-4">Sem dados no período.</li>}
               {cidades.map(c => (
@@ -309,7 +241,95 @@ export function AdminDashboard({ onAbrirEquipe, periodoGlobal }: { onAbrirEquipe
               ))}
             </ul>
           </Secao>
+      </Bloco>
+      <Bloco largura={12}>
+        <div id="ranking-recepcao" className="scroll-mt-24 overflow-hidden rounded-3xl border border-border/60 bg-card">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-5">
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-foreground">Produtividade por recepcionista</h2>
+              <p className="text-xs text-muted-foreground">Soma de internações, exames, consultas, retornos e entregas{producao.erro ? " · não foi possível ler exames e consultas" : producao.semNome > 0 ? ` · ${producao.semNome.toLocaleString("pt-BR")} registros antigos sem nome ficam de fora` : ""}</p>
+            </div>
+              <div className="relative w-full sm:w-56">
+                <ICONES.buscar aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <input
+                  value={busca}
+                  onChange={e => setBusca(e.target.value)}
+                  placeholder="Buscar recepcionista"
+                  aria-label="Buscar recepcionista"
+                  className={cn("w-full h-10 pl-9 pr-9 rounded-full bg-muted border border-transparent text-sm", FOCO)}
+                />
+                {busca && (
+                  <button type="button" onClick={() => setBusca("")} aria-label="Limpar busca" className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-muted-foreground hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <ICONES.fechar className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+          </div>
+
+
+          <Listagem
+            className="rounded-none border-0 border-t"
+            rotulo="Registros por recepcionista"
+            tituloNome="Recepcionista"
+            ordenarPorNome
+            itens={rankingVisivel}
+            chave={r => r.chave}
+            nome={r => r.nome}
+            meta={r => `${ranking.indexOf(r) + 1}º · ${detalhar(r.chave)}`}
+            colunas={[
+              { id: "total", titulo: "Registros", alinhar: "direita", valor: r => r.total, celula: r => <span className="font-semibold text-foreground">{r.total}</span> },
+              {
+                id: "parte", titulo: "Participação", valor: r => r.total,
+                celula: r => (
+                  <div className="flex items-center gap-2">
+                    <span aria-hidden className="h-1.5 w-24 rounded-full bg-muted overflow-hidden">
+                      <span className="block h-full rounded-full bg-chart" style={{ width: `${Math.max(2, (r.total / maiorRanking) * 100)}%` }} />
+                    </span>
+                    <span className="text-xs text-muted-foreground">{pct(r.total, atividades.length)}%</span>
+                  </div>
+                ),
+              },
+            ]}
+            onAbrir={r => setSelecionada(selecionada === r.chave ? null : r.chave)}
+            selecionado={selecionada}
+            carregando={isLoading}
+            alturaMaxima={null}
+            vazio={{
+              titulo: ranking.length === 0 ? "Nenhum registro neste período" : "Nenhuma recepcionista encontrada",
+              icon: ICONES.ranking,
+              filtros: busca.trim() ? [`Busca: ${busca}`] : [],
+              acao: busca ? { rotulo: "Limpar busca", onClick: () => setBusca("") } : undefined,
+            }}
+          />
+
+          {!busca.trim() && ranking.length > TOP_INICIAL && (
+            <button
+              type="button"
+              onClick={() => setVerTodas(v => !v)}
+              aria-expanded={verTodas}
+              className={cn("w-full py-3 border-t bg-card text-sm font-medium text-brand-strong hover:bg-muted inline-flex items-center justify-center gap-1.5 transition-colors duration-150", FOCO)}
+            >
+              {verTodas ? <>Mostrar só as {TOP_INICIAL} primeiras <ChevronUp className="h-3.5 w-3.5" /></> : <>Ver todas ({ranking.length}) <ChevronDown className="h-3.5 w-3.5" /></>}
+            </button>
+          )}
         </div>
+      </Bloco>
+      <Bloco largura={12}>
+          <Secao
+            icon={ICONES.pacientes}
+            titulo="Equipe"
+            acao={onAbrirEquipe && (
+              <button type="button" onClick={onAbrirEquipe} aria-label="Gerenciar equipe" title="Gerenciar equipe" className={cn("h-9 px-3 inline-flex items-center gap-1.5 rounded-full bg-muted text-sm font-medium text-brand-strong hover:bg-brand-soft", FOCO)}>
+                Gerenciar <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <MiniNumero icone={ICONES.recepcionista} rotulo="Usuários" valor={receptionists.length + 1} />
+              <MiniNumero icone={ICONES.recepcionista} rotulo="Recepção" valor={receptionists.length} />
+              <MiniNumero icone={ICONES.medico} rotulo="Médicos" valor={doctors.length} />
+            </div>
+          </Secao>
       </Bloco>
     </Grade>
   )
@@ -320,7 +340,7 @@ const numero = (v: number) => (v === 0 ? 0 : v.toLocaleString("pt-BR"))
 
 function MiniNumero({ icone: Icone, rotulo, valor }: { icone: React.ElementType; rotulo: string; valor: number }) {
   return (
-    <div className="flex items-center gap-3 rounded-xl bg-muted p-3 min-w-0">
+    <div className="flex items-center gap-3 rounded-2xl bg-muted/60 p-3 min-w-0">
       <Icone aria-hidden className="h-5 w-5 shrink-0 text-muted-foreground" />
       <p className="flex-1 min-w-0 text-sm font-medium text-secondary-foreground">{rotulo}</p>
       <p className="text-xl font-semibold text-foreground tabular-nums">{valor}</p>

@@ -169,7 +169,7 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                         </div>
                     )}
                     {/* 1. Médicos */}
-                    <div className={cn("rounded-3xl border p-4 space-y-3 min-w-0", emEdicao ? "border-amber-300 bg-amber-50" : "border-border/60 bg-card", "xl:col-span-4 flex flex-col")}>
+                    <div className={cn("rounded-3xl border p-5 space-y-3 min-w-0", emEdicao ? "border-amber-300 bg-amber-50" : "border-border/60 bg-card", "xl:col-span-4 flex flex-col")}>
                         <Passo n={1} titulo="Médicos" detalhe={medicosSel.length > 0 ? `${medicosSel.length} selecionado${medicosSel.length === 1 ? "" : "s"}` : undefined} />
                         <div className="flex gap-2">
                             <Input aria-label="Filtrar médicos" placeholder="Filtrar médicos" value={filtro} onChange={e => setFiltro(e.target.value)} className="h-10 bg-card" />
@@ -177,7 +177,7 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                                 {medicosSel.length === doctors.length && doctors.length > 0 ? "Desmarcar todos" : "Selecionar todos"}
                             </Button>
                         </div>
-                        <div className="grid content-start gap-2 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2 max-h-80 overflow-y-auto p-0.5">
+                        <div className="grid content-start gap-2 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2 max-h-96 flex-1 overflow-y-auto p-0.5">
                             {doctors.filter(d => d.name.toLowerCase().includes(filtro.trim().toLowerCase())).map(doc => {
                                 const on = medicosSel.includes(String(doc.id))
                                 return (
@@ -193,10 +193,12 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                     </div>
 
                     {/* 2. Dias */}
-                    <div className={cn("rounded-3xl border p-4 space-y-3 min-w-0", emEdicao ? "border-amber-300 bg-amber-50" : "border-border/60 bg-card", "xl:col-span-4")}>
+                    <div className={cn("rounded-3xl border p-5 space-y-3 min-w-0", emEdicao ? "border-amber-300 bg-amber-50" : "border-border/60 bg-card", "xl:col-span-4 flex flex-col")}>
                             <Passo n={2} titulo="Dias" detalhe={datas.length > 0 ? `${datas.length} selecionado${datas.length === 1 ? "" : "s"}` : undefined} />
-                            <div className="flex justify-center rounded-xl border bg-card">
+                            <div className="flex flex-1 rounded-xl border bg-card">
                                 <Calendar
+                                    className="w-full [&>div]:w-full [&_td]:aspect-auto [&_td]:h-12 [&_td_button]:h-full [&_td_button]:w-full [&_td_button]:text-base [@media(max-height:760px)]:[&_td]:h-10"
+                                    classNames={{ root: "w-full" }}
                                     mode="multiple"
                                     locale={ptBR}
                                     selected={datas}
@@ -217,7 +219,7 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                                     },
                                 ].map(a => (
                                     <button key={a.r} onClick={() => { setEditando(null); setDatas(a.f()) }}
-                                        className="h-8 px-3 rounded-md text-xs font-medium border border-input bg-card text-secondary-foreground hover:bg-muted transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+                                        className="h-8 px-3 rounded-full text-xs font-medium border border-input bg-card text-secondary-foreground hover:bg-muted transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
                                         {a.r}
                                     </button>
                                 ))}
@@ -225,7 +227,7 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                             {datas.length > 0 && (
                                 <div className="flex flex-wrap gap-1.5">
                                     {datasOrdenadas.map(d => (
-                                        <span key={d.getTime()} className="h-8 pl-3 pr-1.5 rounded-md bg-muted border text-xs font-medium text-foreground inline-flex items-center gap-1 animate-in fade-in duration-150">
+                                        <span key={d.getTime()} className="h-8 pl-3 pr-1.5 rounded-full bg-muted border text-xs font-medium text-foreground inline-flex items-center gap-1 animate-in fade-in duration-150">
                                             <span className="capitalize">{format(d, "EEE dd/MM", { locale: ptBR })}</span>
                                             <button onClick={() => setDatas(l => l.filter(x => x.getTime() !== d.getTime()))} aria-label="Remover dia" className="h-6 w-6 rounded-md hover:bg-card grid place-items-center outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"><X className="h-3 w-3" /></button>
                                         </span>
@@ -235,7 +237,7 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                     </div>
 
                     {/* 3. Vagas e confirmação */}
-                    <div className={cn("rounded-3xl border p-4 space-y-3 min-w-0", emEdicao ? "border-amber-300 bg-amber-50" : "border-border/60 bg-card", "md:col-span-2 xl:col-span-4 flex flex-col")}>
+                    <div className={cn("rounded-3xl border p-5 space-y-3 min-w-0", emEdicao ? "border-amber-300 bg-amber-50" : "border-border/60 bg-card", "md:col-span-2 xl:col-span-4 flex flex-col")}>
                         {/* 3. Vagas */}
                         <div className="space-y-3">
                             <Passo n={3} titulo="Vagas por médico, em cada dia" />
@@ -282,7 +284,7 @@ export function DoctorSlotsManager({ modulo = "Consulta" }: { modulo?: ModuloCon
                         {total > 1 && <p className="-mt-3 text-xs text-center text-muted-foreground">Vagas que já existem nesses dias serão atualizadas.</p>}
 
                         <BotaoOcupado
-                            className="w-full h-10 rounded-lg font-semibold"
+                            className="mt-auto w-full h-11 rounded-full font-semibold"
                             onClick={handleSave}
                             ocupado={isSaving}
                             textoOcupado="Salvando..."

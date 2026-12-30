@@ -19,7 +19,6 @@ export function AddDoctorModal({ onSalvo }: { onSalvo?: (nome: string) => void }
 
   const [formData, setFormData] = useState({
     name: "",
-    crm: "",
     specialty: "ORTOPEDIA",
   })
 
@@ -35,13 +34,13 @@ export function AddDoctorModal({ onSalvo }: { onSalvo?: (nome: string) => void }
       })
 
       // Aviso neutro: addDoctor não informa se o banco recusou
-      avisar(`${formData.name} foi adicionado(a) à lista.`, "info")
+      avisar(`${formData.name} foi cadastrado(a).`, "sucesso")
       onSalvo?.(formData.name)
       setIsOpen(false)
-      setFormData({ name: "", crm: "", specialty: "ORTOPEDIA" })
+      setFormData({ name: "", specialty: "ORTOPEDIA" })
     } catch (error) {
       console.error("Erro ao cadastrar médico:", error)
-      setError("Não foi possível cadastrar. Tente novamente.")
+      setError(error instanceof Error ? error.message : "Não foi possível cadastrar. Tente novamente.")
     } finally {
       setIsSubmitting(false)
     }
@@ -72,16 +71,6 @@ export function AddDoctorModal({ onSalvo }: { onSalvo?: (nome: string) => void }
               required
               placeholder="DR. NOME DO MÉDICO"
               className="h-10 uppercase border-input"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="crm">CRM</Label>
-            <Input
-              id="crm"
-              value={formData.crm}
-              onChange={(e) => setFormData({ ...formData, crm: e.target.value })}
-              placeholder="0000-MA"
-              className="h-10 border-input"
             />
           </div>
           <div className="space-y-2">

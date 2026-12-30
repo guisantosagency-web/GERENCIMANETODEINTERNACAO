@@ -57,12 +57,12 @@ export function EditReceptionistModal({ receptionist, onSalvo }: EditReceptionis
       })
       // Aviso neutro: updateReceptionist não informa se o banco recusou
       const nome = formData.name.trim().toUpperCase()
-      avisar(`Alterações de ${nome} aplicadas à lista.`, "info")
+      avisar(`Alterações de ${nome} salvas.`, "sucesso")
       onSalvo?.(nome)
       setOpen(false)
     } catch (err) {
       console.error(err)
-      setError("Não foi possível salvar. Tente novamente.")
+      setError(err instanceof Error ? err.message : "Não foi possível salvar. Tente novamente.")
     } finally {
       setIsSubmitting(false)
     }

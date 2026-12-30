@@ -96,8 +96,8 @@ export default function InternacoesPage() {
 
   const stats = useMemo(() => {
     const childrenCount = filteredPatients.filter((p) => {
-      const age = Number.parseInt(String(p.idade).replace(/\D/g, "")) || 0
-      return age >= 0 && age <= 13
+      const age = Number.parseInt(String(p.idade).replace(/\D/g, ""))
+      return age <= 13   // sem idade informada não conta como criança
     }).length
 
     const utiCount = filteredPatients.filter((p) => (p.leito || "").toUpperCase().includes("UTI") || (p.destino || "").toUpperCase().includes("UTI")).length

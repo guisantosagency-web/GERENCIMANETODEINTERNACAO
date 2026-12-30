@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useMemo } from "react"
 import { createBrowserClient } from "@supabase/ssr"
-import { format, differenceInYears } from "date-fns"
+import { differenceInYears, format, parseISO } from "date-fns"
 import { 
   Save, 
   Calendar, 
@@ -134,8 +134,15 @@ export default function FormularioTab() {
     return v.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4")
   }
 
+  const cadastroEscolhido = useRef(false)
+  const buscaAtual = useRef(0)
+
   const handleNameInput = async (val: string) => {
-    setFormData(prev => ({ ...prev, patient_name: val }))
+    // Nome redigitado: os documentos do cadastro anterior não valem mais
+    const limpar = cadastroEscolhido.current
+    cadastroEscolhido.current = false
+    const busca = ++buscaAtual.current   // resposta atrasada de uma busca antiga é ignorada
+    setFormData(prev => ({ ...prev, patient_name: val, ...(limpar ? { cpf: "", sus: "", data_nascimento: "", contato: "" } : {}) }))
     if (val.length < 3) {
       setSearchResults([])
       setShowDropdown(false)
@@ -145,15 +152,16 @@ export default function FormularioTab() {
     setBuscando(true)
     try {
       const results = await searchMasterPatients(val)
-      setSearchResults(results)
+      if (busca === buscaAtual.current) setSearchResults(results)
     } catch (e) {
-      setSearchResults([])
+      if (busca === buscaAtual.current) setSearchResults([])
     } finally {
-      setBuscando(false)
+      if (busca === buscaAtual.current) setBuscando(false)
     }
   }
 
   const handleSelectPatient = (patient: any) => {
+    cadastroEscolhido.current = true
     setFormData(prev => ({
       ...prev,
       patient_name: patient.full_name || patient.paciente || patient.patient_name,
@@ -218,6 +226,11 @@ export default function FormularioTab() {
     try {
       const cleanCPF = formData.cpf.replace(/\D/g, "")
       
+      const { data: pendentes, error: erroPendentes } = await supabase.from("surgery_triage")
+        .select("created_at").eq("cpf", cleanCPF).eq("is_launched", false).order("created_at", { ascending: false }).limit(1)
+      if (erroPendentes) throw new Error(erroPendentes.message)
+      if (pendentes?.length && !(await confirmar(`Este paciente já tem uma ficha de ${format(new Date(pendentes[0].created_at), "dd/MM/yyyy")} aguardando lançamento. Salvar outra ficha?`))) return
+
       const { error } = await supabase.from("surgery_triage").insert([{
         patient_name: formData.patient_name.toUpperCase(),
         cpf: cleanCPF,
@@ -278,6 +291,7 @@ export default function FormularioTab() {
           observacao_nir: ""
         }
       })
+      cadastroEscolhido.current = false
       setChecklist(CHECKLIST_ITEMS.reduce((acc, item) => ({ ...acc, [item.id]: { sim: false, entries: [{ motivo: "" }] } }), {}))
     } catch (err: any) {
       console.error(err)
@@ -295,7 +309,7 @@ export default function FormularioTab() {
   const resumo = [
     ["CPF", formData.cpf],
     ["CNS", formData.sus],
-    ["Idade", formData.data_nascimento ? `${differenceInYears(new Date(), new Date(formData.data_nascimento))} anos` : ""],
+    ["Idade", formData.data_nascimento ? `${differenceInYears(new Date(), parseISO(formData.data_nascimento))} anos` : ""],
     ["Tipagem", formData.tipagem_sanguinea],
     ["Médico", formData.medico],
   ]
@@ -376,7 +390,7 @@ export default function FormularioTab() {
               <Label className={ROTULO}>Idade</Label>
               <div className="h-10 flex items-center rounded-md border bg-muted px-3 text-sm tabular-nums">
                 {formData.data_nascimento
-                  ? <span className="font-semibold text-foreground">{differenceInYears(new Date(), new Date(formData.data_nascimento))} anos</span>
+                  ? <span className="font-semibold text-foreground">{differenceInYears(new Date(), parseISO(formData.data_nascimento))} anos</span>
                   : <span className="text-muted-foreground">Aguardando data</span>}
               </div>
             </div>
@@ -458,7 +472,7 @@ export default function FormularioTab() {
           <Bloco largura={8} className="max-xl:order-2">
         <div id="triagem-checklist" className="scroll-mt-20">
         <Secao icon={ICONES.formulario} titulo="Checklist pré-operatório" detalhe={`${marcados.length} de ${CHECKLIST_ITEMS.length} itens marcados como Sim`}>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+          <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3 items-start">
             {CHECKLIST_ITEMS.map((item) => (
               <div key={item.id} className="rounded-lg border p-3 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -466,6 +480,7 @@ export default function FormularioTab() {
                   <SimNao rotulo={item.label} sim={checklist[item.id].sim} onChange={v => setChecklist(p => ({ ...p, [item.id]: { ...p[item.id], sim: v } }))} />
                 </div>
 
+                {(checklist[item.id].sim || checklist[item.id].entries.some(e => e.motivo)) && (
                 <div className="space-y-2">
                   {checklist[item.id].entries.map((entry, idx) => (
                     <div key={idx} className="flex items-center gap-2">
@@ -505,6 +520,7 @@ export default function FormularioTab() {
                     <Plus aria-hidden /> Adicionar detalhe
                   </Button>
                 </div>
+                )}
               </div>
             ))}
 

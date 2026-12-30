@@ -1,9 +1,21 @@
 "use client"
+import { avisar } from "@/lib/feedback"
 import { substituirPacientes } from "@/lib/importar-pacientes"
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, type ReactNode } from "react"
 import { createBrowserClient } from "@supabase/ssr"
 import { format } from "date-fns"
 import { users as initialUsers, doctors as initialDoctors, receptionists as initialReceptionists, type User, type Doctor, type Receptionist, type Patient } from "./data"
+/** O Supabase devolve no máximo 1000 linhas por consulta: busca em páginas até acabar. */
+async function buscarTudo(pagina: (de: number, ate: number) => PromiseLike<{ data: any[] | null; error: any }>) {
+  const data: any[] = []
+  for (let de = 0; ; de += 1000) {
+    const r = await pagina(de, de + 999)
+    if (r.error) return { data: null, error: r.error }
+    data.push(...(r.data || []))
+    if ((r.data || []).length < 1000) return { data, error: null }
+  }
+}
+
 export { type User, type Doctor, type Receptionist, type Patient } from "./data"
 
 export interface Logos { logo_hto: string | null; logo_maranhao: string | null; logo_instituto: string | null; logo_sus: string | null }
@@ -51,7 +63,7 @@ export interface AuthContextType {
   removeDoctor: (id: string) => Promise<void>
   receptionists: Receptionist[]
   setReceptionists: (r: Receptionist[]) => void
-  addReceptionist: (r: Omit<Receptionist, "id">) => Promise<void>
+  addReceptionist: (r: Omit<Receptionist, "id"> & { password?: string }) => Promise<void>
   updateReceptionist: (r: Receptionist) => Promise<void>
   removeReceptionist: (id: string) => Promise<void>
   patients: Patient[]
@@ -67,7 +79,7 @@ export interface AuthContextType {
   logos: Logos
   updateLogo: (k: keyof Logos, b: string | null) => Promise<void>
   procedencias: Procedencia[]
-  addProcedencia: (n: string) => Promise<void>
+  addProcedencia: (n: string) => Promise<boolean>
   removeProcedencia: (id: string) => Promise<void>
   editProcedencia: (id: string, n: string) => Promise<void>
   visitingHours: VisitingHours | null
@@ -188,13 +200,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       // Busca paralela otimizada
       const [pD, dD, rD, sD, proD, hD, dsD, cD] = await Promise.all([
-        retry(() => supabase.from("patients").select("*").order("ordem", { ascending: false }).limit(2000)),
+        retry(() => buscarTudo((de, ate) => supabase.from("patients").select("*").order("ordem", { ascending: false }).order("id").range(de, ate))),
         retry(() => supabase.from("doctors").select("*").order("name", { ascending: true })),
         retry(() => supabase.from("receptionists").select("*").order("name", { ascending: true })),
         retry(() => supabase.from("settings").select("*")),
         retry(() => supabase.from("procedencias").select("*").order("name", { ascending: true })),
         retry(() => supabase.from("visiting_hours").select("*").limit(1).maybeSingle()),
-        retry(() => supabase.from("doctor_slots").select("*")),
+        retry(() => buscarTudo((de, ate) => supabase.from("doctor_slots").select("*").order("id").range(de, ate))),
         retry(() => supabase.from("consultations").select("*").gte("date", inicioConsultas).order("created_at", { ascending: false })),
       ])
 
@@ -381,34 +393,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.setItem("hto_doctors", JSON.stringify(d))
   }, [])
 
+  // Estas funções lançam erro quando o banco recusa: a tela só confirma o que foi mesmo gravado
   const addDoctor = useCallback(
     async (d: Omit<Doctor, "id">) => {
-      try {
-        const { data, error } = await supabase.from("doctors").insert([{ name: d.name, specialty: d.specialty }]).select().single()
-        if (error) throw error
-        const nd: Doctor = { id: data.id, name: data.name, specialty: data.specialty || "" }
-        setDoctorsState((prev) => {
-          const ud = [...prev, nd]
-          localStorage.setItem("hto_doctors", JSON.stringify(ud))
-          return ud
-        })
-      } catch (e) {
-        const nd: Doctor = { id: Date.now().toString(), ...d }
-        setDoctorsState((prev) => {
-          const ud = [...prev, nd]
-          localStorage.setItem("hto_doctors", JSON.stringify(ud))
-          return ud
-        })
-      }
+      const { data, error } = await supabase.from("doctors").insert([{ name: d.name, specialty: d.specialty }]).select().single()
+      if (error) throw new Error("Não foi possível cadastrar o médico. Tente novamente.")
+      setDoctorsState((prev) => {
+        const ud = [...prev, { id: data.id, name: data.name, specialty: data.specialty || "" }]
+        localStorage.setItem("hto_doctors", JSON.stringify(ud))
+        return ud
+      })
     },
     [supabase],
   )
 
   const updateDoctor = useCallback(
     async (d: Doctor) => {
-      try {
-        await supabase.from("doctors").update({ name: d.name, specialty: d.specialty }).eq("id", d.id)
-      } catch (e) { }
+      const { error } = await supabase.from("doctors").update({ name: d.name, specialty: d.specialty }).eq("id", d.id)
+      if (error) throw new Error("Não foi possível salvar o médico. Tente novamente.")
       setDoctorsState((prev) => {
         const ud = prev.map((doc) => (doc.id === d.id ? d : doc))
         localStorage.setItem("hto_doctors", JSON.stringify(ud))
@@ -420,9 +422,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const removeDoctor = useCallback(
     async (id: string) => {
-      try {
-        await supabase.from("doctors").delete().eq("id", id)
-      } catch (e) { }
+      const { error } = await supabase.from("doctors").delete().eq("id", id)
+      if (error) throw error
       setDoctorsState((prev) => {
         const ud = prev.filter((d) => d.id !== id)
         localStorage.setItem("hto_doctors", JSON.stringify(ud))
@@ -437,88 +438,65 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.setItem("hto_receptionists", JSON.stringify(r))
   }, [])
 
-  const addReceptionist = useCallback(
-    async (r: Omit<Receptionist, "id">) => {
-      try {
-        const { data, error } = await supabase
-          .from("receptionists")
-          .insert([{
-            name: r.name,
-            username: r.username,
-            allowed_modules: r.allowedModules || [],
-            allowed_submodules: r.allowedSubmodules || []
-          }])
-          .select()
-          .single()
-        if (error) throw error
-        const nr: Receptionist = {
-          id: data.id,
-          name: data.name,
-          username: data.username,
-          allowedModules: data.allowed_modules || [],
-          allowedSubmodules: data.allowed_submodules || []
-        }
-        setReceptionistsState((prev) => {
-          const ur = [...prev, nr]
-          localStorage.setItem("hto_receptionists", JSON.stringify(ur))
-          return ur
-        })
-        await supabase.from("system_users").insert([{
-          username: r.username,
-          password: "@htocaxias",
-          name: r.name,
-          role: "user",
-          allowed_modules: r.allowedModules || [],
-          allowed_submodules: r.allowedSubmodules || []
-        }])
-      } catch (e) {
-        const nr: Receptionist = { id: Date.now().toString(), ...r }
-        setReceptionistsState((prev) => {
-          const ur = [...prev, nr]
-          localStorage.setItem("hto_receptionists", JSON.stringify(ur))
-          return ur
-        })
-      }
+  // Um login já existente (admin, consultório, outra pessoa) não pode ser reaproveitado
+  const loginEmUso = useCallback(
+    async (username: string) => {
+      const { data, error } = await supabase.from("system_users").select("username").eq("username", username).limit(1)
+      if (error) throw new Error("Não foi possível conferir o usuário. Tente novamente.")
+      return !!data?.length
     },
     [supabase],
   )
 
+  const addReceptionist = useCallback(
+    async (r: Omit<Receptionist, "id"> & { password?: string }) => {
+      const username = r.username.trim().toLowerCase()
+      if (await loginEmUso(username)) throw new Error(`O usuário "${username}" já existe. Escolha outro.`)
+      const acessos = { allowed_modules: r.allowedModules || [], allowed_submodules: r.allowedSubmodules || [] }
+      const { data, error } = await supabase.from("receptionists").insert([{ name: r.name, username, ...acessos }]).select().single()
+      if (error) throw new Error("Não foi possível cadastrar. Tente novamente.")
+      const { error: erroLogin } = await supabase.from("system_users").insert([{ username, password: r.password?.trim() || "@htocaxias", name: r.name, role: "user", ...acessos }])
+      if (erroLogin) {
+        await supabase.from("receptionists").delete().eq("id", data.id)
+        throw new Error("Não foi possível criar o login. Nada foi cadastrado.")
+      }
+      setReceptionistsState((prev) => {
+        const ur = [...prev, { id: data.id, name: data.name, username: data.username, allowedModules: data.allowed_modules || [], allowedSubmodules: data.allowed_submodules || [] }]
+        localStorage.setItem("hto_receptionists", JSON.stringify(ur))
+        return ur
+      })
+    },
+    [supabase, loginEmUso],
+  )
+
   const updateReceptionist = useCallback(
     async (r: Receptionist) => {
-      try {
-        await supabase.from("receptionists")
-          .update({
-            name: r.name,
-            username: r.username,
-            allowed_modules: r.allowedModules || [],
-            allowed_submodules: r.allowedSubmodules || []
-          })
-          .eq("id", r.id)
-
-        await supabase.from("system_users")
-          .update({
-            name: r.name,
-            allowed_modules: r.allowedModules || [],
-            allowed_submodules: r.allowedSubmodules || []
-          })
-          .eq("username", r.username)
-      } catch (e) { }
+      const antigo = receptionists.find((x) => x.id === r.id)?.username || r.username
+      if (r.username !== antigo && (await loginEmUso(r.username))) throw new Error(`O usuário "${r.username}" já existe. Escolha outro.`)
+      const acessos = { name: r.name, allowed_modules: r.allowedModules || [], allowed_submodules: r.allowedSubmodules || [] }
+      // O login muda junto, localizado pelo usuário antigo
+      const { error: erroLogin } = await supabase.from("system_users").update({ ...acessos, username: r.username }).eq("username", antigo)
+      const { error } = erroLogin ? { error: erroLogin } : await supabase.from("receptionists").update({ ...acessos, username: r.username }).eq("id", r.id)
+      if (error) throw new Error("Não foi possível salvar. Tente novamente.")
       setReceptionistsState((prev) => {
         const ur = prev.map((rec) => (rec.id === r.id ? r : rec))
         localStorage.setItem("hto_receptionists", JSON.stringify(ur))
         return ur
       })
     },
-    [supabase],
+    [receptionists, supabase, loginEmUso],
   )
 
   const removeReceptionist = useCallback(
     async (id: string) => {
       const rec = receptionists.find((r) => r.id === id)
-      try {
-        await supabase.from("receptionists").delete().eq("id", id)
-        if (rec) await supabase.from("system_users").delete().eq("username", rec.username)
-      } catch (e) { }
+      // Primeiro o login: se falhar, a pessoa continua na lista em vez de ficar com acesso escondido
+      if (rec) {
+        const { error } = await supabase.from("system_users").delete().eq("username", rec.username).neq("role", "admin")
+        if (error) throw error
+      }
+      const { error } = await supabase.from("receptionists").delete().eq("id", id)
+      if (error) throw error
       setReceptionistsState((prev) => {
         const ur = prev.filter((r) => r.id !== id)
         localStorage.setItem("hto_receptionists", JSON.stringify(ur))
@@ -536,8 +514,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const addProcedencia = useCallback(
     async (n: string) => {
       const un = n.toUpperCase().trim()
-      if (!un || un === "RESIDÊNCIA") return
-      if (procedencias.some((p) => p.name.toUpperCase() === un)) return
+      if (!un || un === "RESIDÊNCIA") return false
+      if (procedencias.some((p) => p.name.toUpperCase() === un)) return false
       try {
         const { data, error } = await supabase.from("procedencias").insert([{ name: un }]).select().single()
         if (error) throw error
@@ -547,7 +525,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           localStorage.setItem("hto_procedencias", JSON.stringify(up))
           return up
         })
-      } catch (e) { }
+        return true
+      } catch (e) {
+        console.error(e)
+        return false
+      }
     },
     [procedencias, supabase],
   )
@@ -726,7 +708,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           })
           .eq("id", p.id)
         if (error) throw error
-      } catch (e) { }
+      } catch (e) {
+        console.error("Erro ao atualizar paciente:", e)
+        return { success: false, message: "Não foi possível salvar no banco. Verifique a conexão e tente de novo." }
+      }
       setPatientsState((prev) => {
         const up = prev.map((pat) => (pat.id === p.id ? p : pat))
         localStorage.setItem("hto_patients", JSON.stringify(up))
@@ -739,9 +724,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const deletePatient = useCallback(
     async (id: number) => {
-      try {
-        await supabase.from("patients").delete().eq("id", id)
-      } catch (e) { }
+      const { error } = await supabase.from("patients").delete().eq("id", id)
+      if (error) {
+        console.error("Erro ao excluir paciente:", error)
+        avisar("Não foi possível excluir o registro. Ele continua na lista.", "erro")
+        return
+      }
       setPatientsState((prev) => {
         const up = prev.filter((pat) => pat.id !== id)
         localStorage.setItem("hto_patients", JSON.stringify(up))
@@ -836,6 +824,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .eq("username", u.toLowerCase())
           .eq("password", p)
           .single()
+        // PGRST116 = o banco respondeu e não achou: senha errada ou login excluído.
+        // A lista guardada no navegador só vale quando o banco não responde.
+        if (error?.code === "PGRST116") return false
         if (error || !data) {
           const su = localStorage.getItem("hto_users")
           const ul: User[] = su ? JSON.parse(su) : initialUsers
@@ -876,23 +867,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const updateLogo = useCallback(
     async (k: keyof Logos, b: string | null) => {
-      try {
-        await supabase.from("settings").upsert({ key: k, value: b, updated_at: new Date().toISOString() }, { onConflict: "key" })
-        setLogos((prev) => {
-          const nl = { ...prev, [k]: b }
-          localStorage.setItem("hto_logos", JSON.stringify(nl))
-          return nl
-        })
-      } catch (e) { }
+      const { error } = await supabase.from("settings").upsert({ key: k, value: b, updated_at: new Date().toISOString() }, { onConflict: "key" })
+      if (error) {
+        avisar("Não foi possível salvar a logo. Tente novamente.", "erro")
+        return
+      }
+      setLogos((prev) => {
+        const nl = { ...prev, [k]: b }
+        localStorage.setItem("hto_logos", JSON.stringify(nl))
+        return nl
+      })
     },
     [supabase],
   )
 
   const removeProcedencia = useCallback(
     async (id: string) => {
-      try {
-        await supabase.from("procedencias").delete().eq("id", id)
-      } catch (e) { }
+      const { error } = await supabase.from("procedencias").delete().eq("id", id)
+      if (error) throw error
       setProcedenciasState((prev) => {
         const up = prev.filter((p) => p.id !== id)
         localStorage.setItem("hto_procedencias", JSON.stringify(up))
@@ -910,8 +902,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const on = op.name
       if (procedencias.some((p) => p.id !== id && p.name.toUpperCase() === un)) throw new Error("Existe")
       try {
-        await supabase.from("procedencias").update({ name: un }).eq("id", id)
-        await supabase.from("patients").update({ procedencia: un }).eq("procedencia", on)
+        const { error: e1 } = await supabase.from("procedencias").update({ name: un }).eq("id", id)
+        if (e1) throw new Error("Não foi possível salvar a unidade.")
+        const { error: e2 } = await supabase.from("patients").update({ procedencia: un }).eq("procedencia", on)
+        if (e2) throw new Error("A unidade foi renomeada, mas os pacientes antigos não foram atualizados.")
 
         setProcedenciasState((prev) => {
           const up = prev.map((p) => (p.id === id ? { ...p, name: un } : p)).sort((a, b) => a.name.localeCompare(b.name))
@@ -935,7 +929,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (h: Partial<Omit<VisitingHours, "id">>) => {
       try {
         if (visitingHours?.id) {
-          await supabase.from("visiting_hours").update({ ...h, updated_at: new Date().toISOString() }).eq("id", visitingHours.id)
+          const { error } = await supabase.from("visiting_hours").update({ ...h, updated_at: new Date().toISOString() }).eq("id", visitingHours.id)
+          if (error) throw error
           setVisitingHours((prev) => {
             if (!prev) return null
             const u = { ...prev, ...h }
@@ -954,7 +949,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setVisitingHours(nh)
           localStorage.setItem("hto_visiting_hours", JSON.stringify(nh))
         }
-      } catch (e) { }
+      } catch (e) {
+        console.error(e)
+        throw e
+      }
     },
     [visitingHours, supabase]
   )
@@ -1138,7 +1136,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return next
         })
 
-        return { success: true, message: encaixe ? "Encaixe lançado com sucesso!" : "Consulta agendada com sucesso!" }
+        return { success: true, message: encaixe ? "Encaixe lançado com sucesso!" : modulo === "Retorno" ? "Retorno agendado com sucesso!" : "Consulta agendada com sucesso!" }
       } catch (e: any) {
         console.error("Erro completo ao agendar consulta:", e)
         return {

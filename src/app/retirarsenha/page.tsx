@@ -90,7 +90,7 @@ export default function RetirarSenhaPage() {
               })}
             </div>
             {erro && <p role="alert" className="font-bold text-red-700 text-[3vh]">{erro}</p>}
-            <button type="button" onClick={inicio} className="mx-auto flex items-center gap-3 rounded-full border-2 border-primary bg-white px-10 py-[1.5vh] font-bold text-primary text-[3vh]">
+            <button type="button" onClick={inicio} disabled={!!gerando} className="mx-auto flex items-center gap-3 rounded-full border-2 border-primary bg-white px-10 py-[1.5vh] font-bold text-primary text-[3vh]">
               <ArrowLeft aria-hidden /> Voltar
             </button>
           </section>

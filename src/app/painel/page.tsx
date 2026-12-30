@@ -198,7 +198,7 @@ export default function PainelPage() {
   useEffect(() => {
     let esconder: ReturnType<typeof setTimeout> | null = null
     const mostrar = () => {
-      if (processando.current) return // nunca durante um anúncio
+      if (processando.current || timerImagem.current) return // nunca durante um anúncio nem enquanto a chamada está na tela
       setAvisoSenha(n => n + 1)
       if (esconder) clearTimeout(esconder)
       esconder = setTimeout(() => setAvisoSenha(0), AVISO_SENHA_DURACAO_MS)
@@ -486,7 +486,11 @@ export default function PainelPage() {
   // ---------- Carga inicial + realtime + verificação periódica ----------
   useEffect(() => {
     let ativo = true
+    // A verificação só começa depois da carga inicial: antes disso, chamadas antigas pareceriam novas e seriam anunciadas de novo
+    let liberar = () => {}
+    const pronto = new Promise<void>(resolve => { liberar = resolve })
 
+    let falhouInicial = false
     async function carregarInicial() {
       const [, { data, error }] = await Promise.all([
         carregarImagem(),
@@ -497,7 +501,8 @@ export default function PainelPage() {
           .order("created_at", { ascending: false })
           .limit(30),
       ])
-      if (error || !ativo) return
+      if (!ativo) return
+      if (error) { falhouInicial = true; return }
       const lista = (data || []) as Chamada[]
       lista.forEach(c => vistos.current.add(c.id))
 
@@ -513,6 +518,7 @@ export default function PainelPage() {
     }
 
     async function verificarNovas() {
+      await pronto
       const { data, error } = await supabase
         .from("chamadas")
         .select("id, tipo, paciente, exame, consultorio, chamado_por, created_at")
@@ -520,10 +526,15 @@ export default function PainelPage() {
         .order("created_at", { ascending: false })
         .limit(10)
       if (error || !ativo) return
+      if (falhouInicial) {
+        falhouInicial = false
+        ;((data || []) as Chamada[]).forEach(c => vistos.current.add(c.id))
+        return
+      }
       ;((data || []) as Chamada[]).reverse().forEach(receber)
     }
 
-    carregarInicial()
+    carregarInicial().finally(() => liberar())
 
     const canal = supabase
       .channel("painel-chamadas")

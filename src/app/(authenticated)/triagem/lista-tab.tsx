@@ -23,7 +23,7 @@ import {
   DialogTitle,
   DialogFooter
 } from "@/components/ui/dialog"
-import { format, differenceInYears } from "date-fns"
+import { format, differenceInYears, parseISO } from "date-fns"
 import { useAuth } from "@/lib/auth-context"
 import { chamarTriagem } from "@/lib/chamar-triagem"
 import { useRef } from "react"
@@ -121,7 +121,9 @@ export default function ListaTab() {
     }
   }
 
-  const generateFichaPDF = (record: any) => {
+  const generateFichaPDF = (ficha: any) => {
+    // O texto digitado entra no HTML da impressão: escapa para não quebrar a página
+    const record = JSON.parse(JSON.stringify(ficha), (_, v) => typeof v === "string" ? v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : v)
     const printWindow = window.open("", "_blank")
     if (!printWindow) {
       avisar("Libere os pop-ups do navegador para imprimir a ficha.", "aviso")
@@ -172,7 +174,7 @@ export default function ListaTab() {
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; font-size: 8pt;">
           <div style="grid-column: span 2; border-bottom: 1px solid #eee; padding-bottom: 2px;"><span style="font-weight: 900; text-transform: uppercase;">Procedência:</span> ${record.nir_data?.procedencia || '________________'}</div>
           <div style="border-bottom: 1px solid #eee; padding-bottom: 2px;"><span style="font-weight: 900; text-transform: uppercase;">Contato:</span> ${record.nir_data?.nome_contato || '________________'}</div>
-          <div style="border-bottom: 1px solid #eee; padding-bottom: 2px;"><span style="font-weight: 900; text-transform: uppercase;">Data Cirurgia:</span> ${record.nir_data?.data_cirurgia ? format(new Date(record.nir_data.data_cirurgia), 'dd/MM/yyyy') : '____/____/_______'}</div>
+          <div style="border-bottom: 1px solid #eee; padding-bottom: 2px;"><span style="font-weight: 900; text-transform: uppercase;">Data Cirurgia:</span> ${record.nir_data?.data_cirurgia ? format(parseISO(record.nir_data.data_cirurgia), 'dd/MM/yyyy') : '____/____/_______'}</div>
           <div style="grid-column: span 2; border-bottom: 1px solid #eee; padding-bottom: 2px;"><span style="font-weight: 900; text-transform: uppercase;">Procedimento:</span> ${record.nir_data?.procedimento || '________________'}</div>
           <div style="border-bottom: 1px solid #eee; padding-bottom: 2px;"><span style="font-weight: 900; text-transform: uppercase;">Cirurgião:</span> ${record.nir_data?.cirurgiao || '________________'}</div>
           <div style="border-bottom: 1px solid #eee; padding-bottom: 2px;"><span style="font-weight: 900; text-transform: uppercase;">OPME:</span> ${record.nir_data?.opme_nir || '________________'}</div>
@@ -224,8 +226,8 @@ export default function ListaTab() {
             <div style="flex: 1; display: flex;"><span class="label">CNS:</span> <span class="value">${record.sus}</span></div>
           </div>
           <div class="row">
-            <div style="flex: 1; display: flex;"><span class="label">DN:</span> <span class="value">${record.data_nascimento ? format(new Date(record.data_nascimento), 'dd/MM/yyyy') : '---'}</span></div>
-            <div style="flex: 1; display: flex;"><span class="label">Idade:</span> <span class="value">${record.data_nascimento ? differenceInYears(new Date(), new Date(record.data_nascimento)) + ' ANOS' : '---'}</span></div>
+            <div style="flex: 1; display: flex;"><span class="label">DN:</span> <span class="value">${record.data_nascimento ? format(parseISO(record.data_nascimento), 'dd/MM/yyyy') : '---'}</span></div>
+            <div style="flex: 1; display: flex;"><span class="label">Idade:</span> <span class="value">${record.data_nascimento ? differenceInYears(new Date(), parseISO(record.data_nascimento)) + ' ANOS' : '---'}</span></div>
           </div>
           <div class="row">
              <div style="flex: 1; display: flex;"><span class="label">Tipagem:</span> <span class="value">${record.tipagem_sanguinea || '---'}</span></div>
@@ -299,7 +301,7 @@ export default function ListaTab() {
         cpf: editingRecord.cpf.replace(/\D/g, ""),
         sus: editingRecord.sus,
         contato: editingRecord.contato,
-        data_nascimento: editingRecord.data_nascimento,
+        data_nascimento: editingRecord.data_nascimento || null,
         tipagem_sanguinea: editingRecord.tipagem_sanguinea,
         checklist_data: editingRecord.checklist_data,
         obs: editingRecord.obs
@@ -324,8 +326,7 @@ export default function ListaTab() {
   const filteredRecords = useMemo(() => {
     return records.filter(r => 
       r.patient_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      r.cpf?.includes(searchTerm) ||
-      r.sus?.includes(searchTerm)
+      (/\d/.test(searchTerm) && [r.cpf, r.sus].some(doc => String(doc || "").replace(/\D/g, "").includes(searchTerm.replace(/\D/g, ""))))
     )
   }, [records, searchTerm])
 
@@ -383,7 +384,7 @@ export default function ListaTab() {
             itens={filteredRecords}
             chave={(r) => String(r.id)}
             nome={(r) => r.patient_name}
-            meta={(r) => [maskCPF(r.cpf) || r.sus, r.data_nascimento ? `${differenceInYears(new Date(), new Date(r.data_nascimento))} anos` : ""].filter(Boolean).join(" · ")}
+            meta={(r) => [maskCPF(r.cpf) || r.sus, r.data_nascimento ? `${differenceInYears(new Date(), parseISO(r.data_nascimento))} anos` : ""].filter(Boolean).join(" · ")}
             ordenarPorNome
             colunas={[{ id: "data", titulo: "Registro", valor: (r) => r.created_at, celula: (r) => format(new Date(r.created_at), "dd/MM/yyyy") }]}
             status={(r) => statusDe(r.is_launched)}
@@ -507,9 +508,9 @@ export default function ListaTab() {
                 <span className="font-bold">CNS: </span>{printingRecord.sus}
               </div>
               <div className="border-b-2 border-black pb-2">
-                <span className="font-bold">D/N: </span>{printingRecord.data_nascimento ? format(new Date(printingRecord.data_nascimento), 'dd/MM/yyyy') : '____/____/_______'}
+                <span className="font-bold">D/N: </span>{printingRecord.data_nascimento ? format(parseISO(printingRecord.data_nascimento), 'dd/MM/yyyy') : '____/____/_______'}
                 {printingRecord.data_nascimento && (
-                  <span className="ml-2 font-bold">({differenceInYears(new Date(), new Date(printingRecord.data_nascimento))} ANOS)</span>
+                  <span className="ml-2 font-bold">({differenceInYears(new Date(), parseISO(printingRecord.data_nascimento))} ANOS)</span>
                 )}
               </div>
               <div className="border-b-2 border-black pb-2">
@@ -550,7 +551,7 @@ export default function ListaTab() {
                   <span className="font-bold uppercase">Nome de Contato: </span>{printingRecord.nir_data?.nome_contato || '________________'}
                 </div>
                 <div className="border-b-2 border-black py-2">
-                  <span className="font-bold uppercase">Data da Cirurgia: </span>{printingRecord.nir_data?.data_cirurgia ? format(new Date(printingRecord.nir_data.data_cirurgia), 'dd/MM/yyyy') : '____/____/_______'}
+                  <span className="font-bold uppercase">Data da Cirurgia: </span>{printingRecord.nir_data?.data_cirurgia ? format(parseISO(printingRecord.nir_data.data_cirurgia), 'dd/MM/yyyy') : '____/____/_______'}
                 </div>
                 <div className="col-span-2 border-b-2 border-black py-2">
                   <span className="font-bold uppercase">Procedimento: </span>{printingRecord.nir_data?.procedimento || '________________'}
@@ -669,7 +670,7 @@ export default function ListaTab() {
                       <Input type="date" value={editingRecord.data_nascimento} onChange={e => setEditingRecord({...editingRecord, data_nascimento: e.target.value})} className="h-10 bg-card" />
                       {editingRecord.data_nascimento && (
                         <span className="shrink-0 text-sm text-muted-foreground tabular-nums">
-                          {differenceInYears(new Date(), new Date(editingRecord.data_nascimento))} anos
+                          {differenceInYears(new Date(), parseISO(editingRecord.data_nascimento))} anos
                         </span>
                       )}
                     </div>

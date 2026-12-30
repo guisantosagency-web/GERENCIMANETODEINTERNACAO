@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 import { Megaphone, RotateCcw, UserX } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { BotaoOcupado } from "@/components/listagem"
+import { CabecalhoPagina, ICONES } from "@/components/pagina"
 import { useAuth } from "@/lib/auth-context"
 import { avisar } from "@/lib/feedback"
 import { menuDoUsuario } from "@/lib/menu"
@@ -42,7 +43,7 @@ export default function SenhasPage() {
     setOcupado(true)
     try {
       const { data, error } = await acao()
-      if (error) avisar("Não foi possível. Confira se o script 020_senhas.sql foi rodado no banco.", "erro")
+      if (error) avisar("Não foi possível concluir. Confira a internet e tente de novo.", "erro")
       else ok(data)
       await carregar()
     } catch {
@@ -62,10 +63,7 @@ export default function SenhasPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Senhas</h1>
-        <p className="text-sm text-muted-foreground">{servico.guiche} · 2 prioridades para cada 1 normal</p>
-      </div>
+      <CabecalhoPagina icon={ICONES.paciente} titulo="Senhas" descricao={`${servico.guiche} · 2 prioridades para cada 1 normal`} />
 
       <div role="tablist" aria-label="Filas de atendimento" className="flex flex-wrap gap-2">
         {meus.map((s) => {
@@ -81,12 +79,12 @@ export default function SenhasPage() {
         })}
       </div>
 
-      {erro && <p role="alert" className="rounded-2xl bg-card p-4 text-sm font-semibold text-destructive">Não foi possível ler as senhas. Confira se o script 020_senhas.sql foi rodado no banco.</p>}
+      {erro && <p role="alert" className="rounded-2xl bg-card p-4 text-sm font-semibold text-destructive">Não foi possível atualizar as senhas. Confira a internet; a tela tenta de novo sozinha.</p>}
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="flex flex-col items-center gap-4 rounded-3xl bg-card p-6 text-center">
+      <div className="grid gap-4 lg:min-h-[60dvh] lg:grid-cols-2">
+        <section className="flex flex-col items-center justify-center gap-5 rounded-3xl bg-card p-6 text-center">
           <h2 className="text-sm font-semibold text-muted-foreground">Em atendimento</h2>
-          <p className="font-space text-7xl font-black tabular-nums text-primary">{atual?.codigo ?? "—"}</p>
+          <p className="font-space text-[clamp(4rem,14dvh,8rem)] leading-none font-black tabular-nums text-primary">{atual?.codigo ?? "—"}</p>
           <BotaoOcupado size="lg" ocupado={ocupado} disabled={!fila.length} onClick={chamar} className="w-full max-w-sm">
             <Megaphone aria-hidden /> Chamar próxima
           </BotaoOcupado>

@@ -274,7 +274,7 @@ export function ConsultationControlBoard({ modulo = "Consulta" }: { modulo?: Mod
             ) : grupos.length === 0 ? (
                 <EstadoVazio
                     icon={ICONES.fila}
-                    titulo={doDia.length === 0 ? "Nenhuma consulta neste dia" : "Nenhum paciente encontrado"}
+                    titulo={doDia.length === 0 ? (modulo === "Retorno" ? "Nenhum retorno neste dia" : "Nenhuma consulta neste dia") : "Nenhum paciente encontrado"}
                     dica={doDia.length === 0 ? "Use as setas para ver outros dias ou faça um novo agendamento." : "Tente outro nome ou mude o filtro de situação."}
                 >
                     {(busca || filtro !== "todos") && doDia.length > 0 && (
